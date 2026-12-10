@@ -1,0 +1,20 @@
+{
+  "name": "nscr-balagtas-showcase",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Unofficial NSCR EM1000 + Balagtas station showcase built with HTML and Three.js",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

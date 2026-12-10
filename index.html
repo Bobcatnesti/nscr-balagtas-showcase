@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Unofficial NSCR EM1000 and Balagtas station showcase built with HTML and Three.js."
+    />
+    <meta name="theme-color" content="#0b1016" />
+    <title>NSCR · Balagtas Showcase</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app" aria-label="3D NSCR train and Balagtas station scene"></div>
+
+    <div id="loading" class="loading-screen">
+      <div class="loading-screen__brand">NSCR</div>
+      <div class="loading-screen__title">Balagtas Showcase</div>
+      <div class="loading-screen__subtitle">EM1000 · North–South Commuter Railway</div>
+      <div class="loading-screen__track"><span></span></div>
+      <div class="loading-screen__status">Preparing the EM1000…</div>
+      <div class="loading-screen__note">Unofficial fan visualization · not affiliated with DOTr or PNR</div>
+    </div>
+
+    <div id="ui-root"></div>
+
+    <div id="error-panel" class="error-panel" hidden>
+      <h2>Could not start the scene</h2>
+      <p id="error-message"></p>
+      <p>Check the browser console for details.</p>
+    </div>
+
+    <noscript>
+      <div class="noscript">This showcase needs JavaScript enabled.</div>
+    </noscript>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

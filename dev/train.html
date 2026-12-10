@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dev · EM1000 exterior</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/src/ui/ui.css" />
+    <style>
+      .dev-label {
+        position: fixed;
+        left: 24px;
+        bottom: 22px;
+        z-index: 5;
+        padding: 10px 14px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(10, 17, 25, 0.8);
+        color: #edf2f7;
+        font: 11px/1.5 "Segoe UI", Arial, sans-serif;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div class="dev-label">EM1001 · exterior review · drag to orbit</div>
+    <script type="module" src="/dev/train.js"></script>
+  </body>
+</html>
