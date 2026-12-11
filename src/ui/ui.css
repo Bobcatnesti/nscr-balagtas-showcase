@@ -1,31 +1,250 @@
-:root {
-  --accent: #ef5a32;
+/*
+ * Compact HUD overrides for the Balagtas showcase.
+ * Loaded after the root styles.css (see src/main.js), so these rules tighten
+ * the stock HUD classes instead of duplicating the whole stylesheet.
+ * Targets: no overlap at 1280×720 or 1920×1080; usable down to ~900px wide.
+ */
+
+#ui-root .hud__top {
+  top: 10px;
+  left: 12px;
+  right: 12px;
 }
 
-.hud.is-hidden {
-  opacity: 0;
-  visibility: hidden;
+#ui-root .ui-brand {
+  padding: 6px 10px;
+  gap: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
-.photo-mode .hud__top,
-.photo-mode .hud__bottom {
-  opacity: 0;
-  visibility: hidden;
+#ui-root .ui-brand .brand-lockup__mark {
+  width: 30px;
+  height: 30px;
+  font-size: 10px;
 }
 
-.toast {
+#ui-root .ui-brand .brand-lockup__text strong {
+  font-size: 11px;
+}
+
+#ui-root .ui-brand .brand-lockup__text span {
+  font-size: 10px;
+}
+
+#ui-root .ui-hint {
+  padding: 6px 10px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: none;
+}
+
+#ui-root .hud__bottom {
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  gap: 12px;
+}
+
+/* --- bottom-left: speed + status --- */
+#ui-root .ui-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+#ui-root .ui-speed {
+  position: relative;
+  padding: 8px 12px 12px;
+  min-width: 252px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+#ui-root .ui-speed .speed-card__value {
+  font-size: 36px;
+}
+
+#ui-root .ui-speed-meta {
+  margin-left: 10px;
+  padding-left: 10px;
+  gap: 2px;
+  font-size: 10px;
+}
+
+#ui-root .ui-speed.is-overspeed {
+  border-color: rgba(255, 107, 107, 0.75);
+}
+
+#ui-root .ui-speed.is-overspeed .speed-card__value {
+  color: var(--danger);
+}
+
+#ui-root .ui-speed-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(207, 224, 240, 0.12);
+}
+
+#ui-root .ui-speed-bar span {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+#ui-root .ui-speed.is-overspeed .ui-speed-bar span {
+  background: var(--danger);
+}
+
+#ui-root .ui-status .status-pill {
+  padding: 5px 8px;
+  font-size: 10px;
+}
+
+#ui-root .ui-authority {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(12px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 320px;
+}
+
+/* --- bottom-right: control dock --- */
+#ui-root .ui-dock {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: min(448px, 44vw);
+}
+
+#ui-root .ui-panel {
+  padding: 8px 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+#ui-root .ui-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#ui-root .ui-row + .ui-row {
+  margin-top: 7px;
+}
+
+#ui-root .ui-row-label {
+  flex: 0 0 46px;
+  color: var(--dim);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+#ui-root .ui-segmented {
+  flex: 1;
+}
+
+#ui-root .ui-segmented button {
+  flex: 1;
+  padding: 6px 4px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+#ui-root .ui-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+#ui-root .ui-actions .icon-button {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+
+#ui-root .icon-button.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #170b06;
+  font-weight: 700;
+}
+
+#ui-root .ui-scene-row {
+  display: flex;
+  gap: 10px;
+}
+
+#ui-root .ui-scene-row label {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+#ui-root .ui-scene-row select {
+  width: 100%;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-strong);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+#ui-root .ui-scene-row select:focus-visible,
+#ui-root button:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 1px;
+}
+
+/* --- paused badge / toast --- */
+#ui-root .ui-paused {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border: 1px solid rgba(255, 200, 87, 0.5);
+  background: var(--panel-strong);
+  color: var(--warn);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  pointer-events: none;
+  backdrop-filter: blur(12px);
+}
+
+#ui-root .toast {
   position: fixed;
   left: 50%;
-  bottom: 112px;
+  bottom: 138px;
   z-index: 20;
-  transform: translate(-50%, 10px);
-  padding: 9px 14px;
+  max-width: min(640px, 86vw);
+  transform: translate(-50%, 8px);
+  padding: 8px 14px;
   border: 1px solid var(--line);
   background: var(--panel-strong);
   color: var(--ink);
   font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-align: center;
   opacity: 0;
   visibility: hidden;
   transition:
@@ -36,14 +255,78 @@
   backdrop-filter: blur(12px);
 }
 
-.toast.is-visible {
+#ui-root .toast.is-visible {
   opacity: 1;
   visibility: visible;
   transform: translate(-50%, 0);
 }
 
+/* --- photo mode: HUD and toast gone, help modal (outside .hud) still works --- */
+#ui-root.photo-mode .hud,
+#ui-root .hud.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+#ui-root.photo-mode .toast {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* --- help modal tightening --- */
+#ui-root .ui-modal {
+  padding: 22px 24px;
+}
+
+#ui-root .ui-modal h3 {
+  margin-top: 16px;
+}
+
+#ui-root .ui-disclaimer {
+  margin-top: 14px;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+/* --- narrow widths: stack, keep the dock full-width under the speed card --- */
+@media (max-width: 1100px) {
+  #ui-root .ui-hint {
+    display: none;
+  }
+}
+
 @media (max-width: 900px) {
-  .toast {
-    bottom: 150px;
+  #ui-root .hud__top,
+  #ui-root .hud__bottom {
+    left: 10px;
+    right: 10px;
+  }
+
+  #ui-root .hud__bottom {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #ui-root .ui-left {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-end;
+  }
+
+  #ui-root .ui-speed {
+    min-width: 210px;
+  }
+
+  #ui-root .ui-authority {
+    max-width: 100%;
+  }
+
+  #ui-root .ui-dock {
+    width: 100%;
+  }
+
+  #ui-root .toast {
+    bottom: auto;
+    top: 58px;
   }
 }

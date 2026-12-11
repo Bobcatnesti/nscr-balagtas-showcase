@@ -80,6 +80,25 @@ function init() {
   scene.add(fill);
 
   const state = createInitialState();
+
+  // Deep-linkable review states: ?camera=cab&time=night&weather=rain&hud=0
+  const params = new URLSearchParams(window.location.search);
+  const cameraParam = params.get("camera");
+  if (cameraParam && ["cab", "platform", "drone", "cinematic", "orbit"].includes(cameraParam)) {
+    state.cameraMode = cameraParam;
+  }
+  const timeParam = params.get("time");
+  if (timeParam && ["day", "golden", "night"].includes(timeParam)) state.timeOfDay = timeParam;
+  const weatherParam = params.get("weather");
+  if (weatherParam && ["clear", "rain"].includes(weatherParam)) state.weather = weatherParam;
+  const modeParam = params.get("mode");
+  if (modeParam && ["demo", "ato", "manual"].includes(modeParam)) state.mode = modeParam;
+  if (params.get("hud") === "0") state.hudVisible = false;
+  if (params.has("distance")) {
+    const distance = Number(params.get("distance"));
+    if (Number.isFinite(distance)) state.distance = Math.max(80, Math.min(720, distance));
+  }
+
   const world = createWorld(scene, state);
   const station = createStation(scene, state);
   const train = createTrain(scene, state);
@@ -88,6 +107,9 @@ function init() {
   const sim = createSimulation(state);
   const audio = createAudio(state);
   const ui = createUI(uiRoot, state, sim);
+
+  // Exposed for visual QA and integration checks. Harmless in production.
+  window.__NSCR = { scene, camera, renderer, state, world, station, train, cab, cameraRig, sim, ui, audio };
 
   const resize = () => {
     camera.aspect = window.innerWidth / window.innerHeight;

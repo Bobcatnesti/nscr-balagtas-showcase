@@ -113,4 +113,4 @@ export const SOURCES = Object.freeze([
 ]);
 
 export const DISCLAIMER =
-  "Unofficial fan-made visualization. Not affiliated with or endorsed by the Department of Transportation, Philippine National Railways, J-TRC, Sumitomo, or any NSCR contractor. Some details are illustrative.";
+  "Unofficial fan-made visualization. Not affiliated with or endorsed by the Department of Transportation, Philippine National Railways, J-TREC, Sumitomo, or any NSCR contractor. Some details are illustrative.";
