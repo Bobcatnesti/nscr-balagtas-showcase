@@ -546,6 +546,173 @@ export function makePaperTexture() {
   return texture;
 }
 
+/* --------------------------------------------------- procedural surfaces */
+
+/** Deterministic small RNG so procedural textures are stable between loads. */
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Mostly-transparent windscreen grime/reflection overlay (512×256, cheap):
+ * darkened edges, corner grime, fine specks, faint diagonal sky-reflection
+ * bands, hairline scratches and a subtle swept-arc cleaner than the dirt.
+ * Drawn once; never uploaded again. Opacity is animated by the cab in rain.
+ */
+export function makeWindscreenTexture() {
+  const W = 512, H = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const rand = rng(20261211);
+
+  // Soft diagonal reflection bands (very faint, sky pompeii on glass).
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(-0.32);
+  const band = (x, w, alpha) => {
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, "rgba(210,230,240,0)");
+    g.addColorStop(0.5, `rgba(215,235,245,${alpha})`);
+    g.addColorStop(1, "rgba(210,230,240,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x, -H, w, H * 2);
+  };
+  band(-160, 90, 0.09);
+  band(30, 46, 0.06);
+  band(190, 130, 0.05);
+  ctx.restore();
+
+  // Swept arcs: slightly cleaner wipe path against the general grime.
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  for (const cx of [W * 0.32, W * 0.68]) {
+    ctx.beginPath();
+    ctx.arc(cx, H * 1.02, H * 0.78, Math.PI * 1.18, Math.PI * 1.82);
+    ctx.strokeStyle = "rgba(220,238,246,0.055)";
+    ctx.lineWidth = 30;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Edge vignette (rubber-seat shadow + road grime collecting at borders).
+  const edge = (x0, y0, x1, y1) => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, "rgba(16,22,26,0.42)");
+    g.addColorStop(1, "rgba(16,22,26,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  };
+  edge(0, 0, 0, 44); edge(0, H, 0, H - 52);
+  edge(0, 0, 48, 0); edge(W, 0, W - 48, 0);
+  // Corner blotches.
+  for (const [cx, cy] of [[0, 0], [W, 0], [0, H], [W, H]]) {
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 120);
+    g.addColorStop(0, "rgba(22,26,24,0.30)");
+    g.addColorStop(1, "rgba(22,26,24,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Specks, drip streaks and crusty droplets (heavier toward the bottom).
+  for (let i = 0; i < 950; i++) {
+    const x = rand() * W;
+    const y = H * Math.pow(rand(), 0.72);
+    const r = rand() < 0.08 ? 2.2 : 1.1;
+    ctx.fillStyle = rand() < 0.55 ? `rgba(205,220,228,${0.04 + rand() * 0.09})` : `rgba(24,30,30,${0.04 + rand() * 0.08})`;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (let i = 0; i < 46; i++) {
+    const x = rand() * W, y0 = H * (0.35 + rand() * 0.45), len = 14 + rand() * 46;
+    ctx.strokeStyle = `rgba(200,222,234,${0.05 + rand() * 0.07})`;
+    ctx.lineWidth = 1 + rand() * 1.4;
+    ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x + (rand() - 0.5) * 4, y0 + len); ctx.stroke();
+  }
+  // Hairline scratches clustered near edges.
+  for (let i = 0; i < 26; i++) {
+    const nearX = rand() < 0.5;
+    const x = nearX ? (rand() < 0.5 ? rand() * 60 : W - rand() * 60) : rand() * W;
+    const y = nearX ? rand() * H : (rand() < 0.5 ? rand() * 40 : H - rand() * 40);
+    const a = rand() * Math.PI, len = 10 + rand() * 42;
+    ctx.strokeStyle = `rgba(225,240,248,${0.10 + rand() * 0.12})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ctx.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/**
+ * Subtle scuffed-surface map (256²) for desk/floor/wall trim: warm base,
+ * fine speckle, faint stains and a few light scratches. Repeated by the
+ * caller; drawn once and shared via the material.
+ */
+export function makeSurfaceTexture(base = "#232527", accent = "rgba(210,205,190,1)") {
+  const S = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = S; canvas.height = S;
+  const ctx = canvas.getContext("2d");
+  const rand = rng(987654);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 2400; i++) {
+    const v = rand();
+    ctx.fillStyle = v < 0.5 ? `rgba(0,0,0,${0.03 + rand() * 0.07})` : accent.replace("1)", `${0.02 + rand() * 0.05})`);
+    ctx.fillRect(rand() * S, rand() * S, 1 + rand() * 1.6, 1 + rand() * 1.6);
+  }
+  for (let i = 0; i < 12; i++) {
+    const x = rand() * S, y = rand() * S, r = 22 + rand() * 46;
+    const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, `rgba(0,0,0,${0.05 + rand() * 0.05})`);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 16; i++) {
+    const x = rand() * S, y = rand() * S, a = rand() * Math.PI, len = 12 + rand() * 52;
+    ctx.strokeStyle = `rgba(225,228,230,${0.05 + rand() * 0.08})`;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ctx.stroke();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** HVAC louvre face (256×128): dark slots with a warm highlight lip. */
+export function makeVentTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256; canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#3a3f45";
+  ctx.fillRect(0, 0, 256, 128);
+  for (let i = 0; i < 5; i++) {
+    const y = 14 + i * 23;
+    ctx.fillStyle = "#101417";
+    ctx.fillRect(14, y, 228, 11);
+    ctx.fillStyle = "rgba(214,220,226,0.35)";
+    ctx.fillRect(14, y + 11, 228, 2);
+  }
+  ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, 252, 124);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 /** Generic cab notice sheet — heading and ruled lines only. */
 export function makeNoticeTexture() {
   const canvas = document.createElement("canvas");

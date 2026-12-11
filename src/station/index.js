@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { COLORS, QUALITY, SCENE, STATION, TRACK, TRAIN } from "../core/config.js";
 
 /**
@@ -7,8 +8,11 @@ import { COLORS, QUALITY, SCENE, STATION, TRACK, TRAIN } from "../core/config.js
  * Accurate / strongly referenced (see docs/REFERENCES.md):
  *  - 180 m structure, side platforms, two tracks, platform top y=1.1 m,
  *    platform edge z=±3.75 (train side at z=2.1±1.475), PSD line just inboard.
- *  - PTFE tensile membrane roof: light curved surface, transverse ribs,
- *    longitudinal cables and a tubular edge beam (not a flat slab).
+ *  - PTFE tensile membrane roof: scalloped bays between transverse ribs,
+ *    welded panel seams and clamp plates in the texture, exposed tension
+ *    cables over AND under the membrane, segmented edge beams with gutters
+ *    and downpipes, and translucent skylight strips over each track so the
+ *    train silhouette reads from elevated views (not a flat slab).
  *  - Louvered side screens (instanced vertical fins), PSDs with glass leaves
  *    aligned to the 32 EM1000 doorways of the 160 m train.
  *  - Concourse below the platforms, stairs + escalators at three wells per
@@ -61,15 +65,30 @@ function mulberry32(seed) {
   };
 }
 
-/** y of the membrane surface at (x,z): transverse arch + longitudinal wave + rib scallop. */
+/** Translucent skylight strips centred over each track (z = ±2.1). */
+const SKYLIGHT_BANDS = [{ c: -2.1, hw: 1.05 }, { c: 2.1, hw: 1.05 }];
+const inSkylightBand = (z) => SKYLIGHT_BANDS.some((b) => Math.abs(z - b.c) < b.hw);
+
+/**
+ * y of the membrane surface at (x,z): transverse arch with a raised ridge,
+ * a 24 m longitudinal catenary wave, and a pronounced scallop sag between
+ * the 12 m transverse ribs (zero at a rib, deepest mid-bay at the ridge).
+ * Alternating bays get a ±5 cm tension crown so bays read from above.
+ */
 function membraneY(x, z) {
-  const arch = 6.62 + 1.12 * Math.cos((z / ROOF_HALF_W) * Math.PI * 0.5);
-  const wave = 0.20 * Math.sin(((x + ROOF_HALF_L) / (ROOF_HALF_L * 2)) * Math.PI * 5);
+  const archShape = Math.max(Math.cos((z / ROOF_HALF_W) * Math.PI * 0.5), 0);
+  const arch = 6.52 + 1.48 * Math.pow(archShape, 1.15);
+  const wave = 0.26 * Math.sin((x / 24) * Math.PI * 2 + 0.6) * (0.25 + 0.75 * archShape);
   const ribPhase = ((x % 12) + 12) % 12;
-  const scallop = 0.10 * (0.5 - 0.5 * Math.cos((ribPhase / 12) * Math.PI * 2)) *
-    Math.cos((z / ROOF_HALF_W) * Math.PI * 0.5);
-  return arch + wave * (0.35 + 0.65 * Math.abs(Math.cos((z / ROOF_HALF_W) * Math.PI * 0.5))) - scallop;
+  const bay = Math.sin((ribPhase / 12) * Math.PI); // 0 at rib, 1 mid-bay
+  const sag = -0.34 * bay * bay * (0.35 + 0.65 * archShape);
+  const bayIdx = Math.floor((x + ROOF_HALF_L) / 12);
+  const alt = (bayIdx % 2 === 0 ? 0.05 : -0.05) * archShape;
+  return arch + wave + sag + alt;
 }
+/** Numeric membrane slopes, for orienting edge beams / skylight bars. */
+function membraneSlopeX(x, z) { return (membraneY(x + 1.5, z) - membraneY(x - 1.5, z)) / 3; }
+function membraneSlopeZ(x, z) { return (membraneY(x, z + 0.75) - membraneY(x, z - 0.75)) / 1.5; }
 
 export function createStation(scene, state) {
   const group = new THREE.Group();
@@ -135,36 +154,60 @@ export function createStation(scene, state) {
   }
 
   // ---- Canvas textures: surfaces -------------------------------------------
+  // One tile = 6 m x 6 m = 2x2 welded panels (3 m each). Per-panel tint
+  // variation, strong seams with stitch dashes, clamp-plate corners and
+  // grime in the valleys so bays read from aerial distance instead of
+  // bleaching to a blank slab.
   const ptfeTex = makeTex(512, 512, (ctx, w, h) => {
-    ctx.fillStyle = "#f4f0e4"; ctx.fillRect(0, 0, w, h);
-    speckle(ctx, w, h, 700, 0.05);
-    ctx.strokeStyle = "rgba(122,116,100,0.55)"; ctx.lineWidth = 3;
-    for (let x = 0; x <= w; x += 128) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
-    ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 1;
-    for (let x = 2; x <= w; x += 128) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-    for (let i = 0; i < 16; i++) { // faint tropical grime streaks along seams
-      ctx.fillStyle = `rgba(140,130,105,${0.03 + rand() * 0.05})`;
-      ctx.fillRect(rand() * w, rand() * h * 0.4, 3 + rand() * 6, 40 + rand() * 160);
+    const tints = [["#efe9da", "#e7dfcc"], ["#e3dac6", "#ece4d2"]];
+    for (let py = 0; py < 2; py++) for (let px = 0; px < 2; px++) {
+      ctx.fillStyle = tints[py][px]; ctx.fillRect(px * 256, py * 256, 256, 256);
+      const grad = ctx.createLinearGradient(px * 256, py * 256, px * 256, py * 256 + 256);
+      grad.addColorStop(0, "rgba(255,255,255,0.10)"); grad.addColorStop(1, "rgba(96,88,70,0.10)");
+      ctx.fillStyle = grad; ctx.fillRect(px * 256, py * 256, 256, 256);
+    }
+    speckle(ctx, w, h, 900, 0.06);
+    for (let i = 0; i < 22; i++) { // faint tropical grime streaks running down-slope
+      ctx.fillStyle = `rgba(128,116,92,${0.04 + rand() * 0.06})`;
+      ctx.fillRect(rand() * w, rand() * h * 0.4, 3 + rand() * 6, 40 + rand() * 170);
+    }
+    // Welded seams: dark bead + highlight shoulder, drawn on tile edges too (wraps).
+    const seam = (x0, y0, x1, y1) => {
+      ctx.strokeStyle = "rgba(92,84,68,0.9)"; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255,0.55)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x0 + 5, y0 + 5); ctx.lineTo(x1 + 5, y1 + 5); ctx.stroke();
+      ctx.strokeStyle = "rgba(110,100,82,0.55)"; ctx.lineWidth = 2; ctx.setLineDash([9, 8]);
+      ctx.beginPath(); ctx.moveTo(x0 + 11, y0 + 11); ctx.lineTo(x1 + 11, y1 + 11); ctx.stroke(); ctx.setLineDash([]);
+    };
+    for (const p of [0, 256, 512]) { seam(p, 0, p, h); seam(0, p, w, p); }
+    // Cable clamp plates at panel corners, with bolt dots.
+    for (const py of [0, 256, 512]) for (const px of [0, 256, 512]) {
+      ctx.fillStyle = "rgba(118,110,94,0.75)";
+      ctx.fillRect(px - 11, py - 11, 22, 22);
+      ctx.fillStyle = "rgba(52,48,40,0.9)";
+      for (const [bx, by] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) { ctx.beginPath(); ctx.arc(px + bx, py + by, 2.2, 0, 7); ctx.fill(); }
     }
   });
-  const platformPaveTex = pavingTex("#bcb6a8", "rgba(74,70,62,0.7)", 1, 1);
-  const concoursePaveTex = pavingTex("#8f9296", "rgba(52,56,60,0.7)", 1, 1);
+  const platformPaveTex = pavingTex("#a39b8b", "rgba(58,54,46,0.85)", 1, 1);
+  const concoursePaveTex = pavingTex("#767c82", "rgba(40,44,48,0.85)", 1, 1);
   const bandTex = concreteTex("#a9a49a", 24, 1, true);
   const concourseWallTex = concreteTex("#b0aa9e", 6, 1, true);
+  // One tile = 0.54 m square: 8x8 truncated-dome blisters at ~67 mm pitch.
+  // Applied via pavingPlane UVs so domes stay round at true scale.
   const tactileTex = makeTex(256, 256, (ctx, w, h) => {
-    ctx.fillStyle = "#c99a33"; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#bd8c28"; ctx.fillRect(0, 0, w, h);
     speckle(ctx, w, h, 500, 0.12);
     for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-      const cx = x * 32 + 16 + (y % 2 ? 8 : -8), cy = y * 32 + 16;
-      ctx.fillStyle = "rgba(120,86,20,0.55)";
-      ctx.beginPath(); ctx.arc(cx, cy + 2, 7, 0, 7); ctx.fill();
-      ctx.fillStyle = "#e3b84e";
-      ctx.beginPath(); ctx.arc(cx, cy, 7, 0, 7); ctx.fill();
-      ctx.fillStyle = "rgba(255,240,190,0.8)";
-      ctx.beginPath(); ctx.arc(cx - 2, cy - 2, 2.6, 0, 7); ctx.fill();
+      const cx = x * 32 + 16, cy = y * 32 + 16;
+      ctx.fillStyle = "rgba(102,72,14,0.65)";
+      ctx.beginPath(); ctx.arc(cx, cy + 2.5, 8.5, 0, 7); ctx.fill();
+      ctx.fillStyle = "#dfae3f";
+      ctx.beginPath(); ctx.arc(cx, cy, 8.5, 0, 7); ctx.fill();
+      ctx.fillStyle = "rgba(255,242,196,0.9)";
+      ctx.beginPath(); ctx.arc(cx - 2.5, cy - 2.5, 3.2, 0, 7); ctx.fill();
     }
-  }, 90, 1);
+  }, 1, 1);
   const stepTex = makeTex(256, 256, (ctx, w, h) => {
     ctx.fillStyle = "#7d838a"; ctx.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 18) {
@@ -347,6 +390,51 @@ export function createStation(scene, state) {
   const liftSignTex = signTex({ title: "LIFT", sub: "Barrier-free · PWD access", badge: "↑↓", titlePx: 110 });
   const officeTex = signTex({ title: "STATION OFFICE", sub: "Customer service · Tickets", titlePx: 76 });
   const toiletTex = signTex({ title: "TOILETS", sub: "PWD · Baby changing", titlePx: 92 });
+  // PSD door/car label atlas: 4 cols (doors A-D) x 8 rows (cars 1-8), one
+  // 256x64 cell per doorway, drawn once on ONE 1024x512 texture and instanced
+  // (per-instance UV offset) over all 64 PSD openings — a single draw call.
+  const doorLabelAtlasTex = makeTex(1024, 512, (ctx, w, h) => {
+    ctx.fillStyle = "#131e28"; ctx.fillRect(0, 0, w, h);
+    ctx.textBaseline = "middle"; ctx.textAlign = "left";
+    for (let car = 1; car <= 8; car++) for (let d = 0; d < 4; d++) {
+      const ox = d * 256, oy = (car - 1) * 64, letter = "ABCD"[d];
+      ctx.fillStyle = "#1b2a37"; ctx.fillRect(ox + 2, oy + 2, 252, 60);
+      ctx.fillStyle = "#e2522e"; ctx.fillRect(ox + 2, oy + 2, 10, 60);
+      ctx.fillStyle = "#8ea2b3"; ctx.font = '700 19px "Segoe UI", Arial';
+      ctx.fillText("CAR", ox + 22, oy + 20);
+      ctx.fillStyle = "#f4f6f8"; ctx.font = '800 34px "Segoe UI", Arial';
+      ctx.fillText(`${car} · ${letter}`, ox + 22, oy + 44, 150);
+      ctx.fillStyle = "#7ee2a0"; ctx.font = '700 19px "Segoe UI", Arial'; ctx.textAlign = "right";
+      ctx.fillText("DOOR", ox + 244, oy + 20); ctx.fillText(letter, ox + 244, oy + 44);
+      ctx.textAlign = "left";
+    }
+  });
+  const ticketSignTex = signTex({ title: "TICKETS", sub: "Machines · Customer service", titlePx: 96 });
+  const entranceTex = signTex({ title: "BALAGTAS RL09", sub: "Entrance · Trains up", badge: "RL09", titlePx: 92 });
+  const fireTex = makeTex(256, 192, (ctx, w, h) => {
+    ctx.fillStyle = "#b3251e"; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = '800 44px "Segoe UI", Arial'; ctx.fillText("FIRE POINT", w / 2, 42);
+    ctx.font = '700 24px "Segoe UI", Arial'; ctx.fillText("Extinguisher", w / 2, 82);
+    // extinguisher glyph
+    ctx.fillStyle = "#f4f2ec"; ctx.fillRect(w / 2 - 16, 108, 32, 54);
+    ctx.fillRect(w / 2 - 5, 98, 10, 12);
+    ctx.strokeStyle = "#f4f2ec"; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(w / 2 + 4, 100); ctx.quadraticCurveTo(w / 2 + 30, 102, w / 2 + 26, 126); ctx.stroke();
+    ctx.textAlign = "left"; speckle(ctx, w, h, 200, 0.08);
+  });
+  const laneTexCache = new Map();
+  function laneTex(n) {
+    if (!laneTexCache.has(n)) {
+      laneTexCache.set(n, makeTex(512, 128, (ctx, w, h) => {
+        ctx.fillStyle = "#10161c"; ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = "#57e389"; ctx.font = '800 62px "Segoe UI", Arial';
+        ctx.textBaseline = "middle"; ctx.fillText(`LANE ${n}`, 28, h / 2 + 2);
+        arrow(ctx, w - 110, h / 2, "right", 34, "#57e389");
+      }));
+    }
+    return laneTexCache.get(n);
+  }
   const oldSignTex = makeTex(1024, 256, (ctx, w, h) => {
     ctx.fillStyle = "#e8e0c8"; ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = "#31404c"; ctx.lineWidth = 10; ctx.strokeRect(12, 12, w - 24, h - 24);
@@ -368,7 +456,7 @@ export function createStation(scene, state) {
     steel: std(COLORS.steel, 0.48, 0.6),
     steelDark: std(0x39424b, 0.55, 0.55),
     whiteSteel: std(0xe9e6dc, 0.52, 0.32),
-    louver: std(0xd6cfbe, 0.62, 0.38),
+    louver: std(0xb3ab9c, 0.68, 0.3),
     stainless: std(0xb9bfc6, 0.34, 0.85),
     darkMetal: std(0x2c333b, 0.6, 0.45),
     tactile: std(0xffffff, 0.9, 0, { map: tactileTex }),
@@ -378,15 +466,26 @@ export function createStation(scene, state) {
     benchSteel: std(0x6d7680, 0.5, 0.6),
     binGreen: std(0x39584a, 0.65, 0.3),
     ptfe: new THREE.MeshPhysicalMaterial({
-      map: ptfeTex, color: 0xfbf8ef, roughness: 0.58, metalness: 0,
-      side: THREE.DoubleSide, sheen: 0.5, sheenColor: 0xfff4dc,
+      map: ptfeTex, color: 0xe7dcc2, roughness: 0.62, metalness: 0,
+      side: THREE.DoubleSide, sheen: 0.4, sheenColor: 0xfff4dc,
     }),
+    // Translucent skylight polycarbonate over the tracks: train roof silhouette
+    // stays readable from above/below, panel seams come from the frame bars.
+    skylight: new THREE.MeshPhysicalMaterial({
+      color: 0xc9dade, transparent: true, opacity: 0.38, roughness: 0.22,
+      metalness: 0, side: THREE.DoubleSide, depthWrite: false,
+      emissive: 0x8fa5ad, emissiveIntensity: 0.12,
+    }),
+    edgeSteel: std(0x8d959c, 0.42, 0.68),
+    gutter: std(0x454c53, 0.55, 0.5),
+    coping: std(0xcac3b2, 0.9, 0.02),
+    fireRed: std(0xb3251e, 0.45, 0.35),
     glass: new THREE.MeshPhysicalMaterial({
-      color: 0xa9c9d8, transparent: true, opacity: 0.32, roughness: 0.08,
+      color: 0xd2e6ee, transparent: true, opacity: 0.16, roughness: 0.06,
       metalness: 0, side: THREE.DoubleSide, depthWrite: false,
     }),
     glassFacade: new THREE.MeshPhysicalMaterial({
-      color: 0x9db9c9, transparent: true, opacity: 0.26, roughness: 0.1,
+      color: 0xaac6d4, transparent: true, opacity: 0.22, roughness: 0.09,
       metalness: 0, side: THREE.DoubleSide, depthWrite: false,
     }),
     stepBand: std(0xffffff, 0.55, 0.55, { map: stepTex }),
@@ -398,6 +497,9 @@ export function createStation(scene, state) {
     trunk: std(0x6d563e, 1),
     psdLamp: new THREE.MeshStandardMaterial({ color: 0x2a1414, emissive: 0xb83226, emissiveIntensity: 0.9, roughness: 0.4 }),
     ledStrip: new THREE.MeshBasicMaterial({ color: 0xfff1d6 }),
+    ledWarm: new THREE.MeshBasicMaterial({ color: 0xffd9a0 }),
+    signalGreen: new THREE.MeshBasicMaterial({ color: 0x57e389 }),
+    beacon: new THREE.MeshStandardMaterial({ color: 0x330d0d, emissive: 0xff2a22, emissiveIntensity: 0.4, roughness: 0.4 }),
     gateArrow: new THREE.MeshBasicMaterial({ map: gateTopTex }),
     orange: std(COLORS.livery, 0.5, 0.1),
   };
@@ -407,6 +509,7 @@ export function createStation(scene, state) {
 
   // ---- Small builder helpers -------------------------------------------------
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 10);
   function addBox(parent, mat, w, h, d, x, y, z, o = {}) {
     const m = new THREE.Mesh(o.geom || new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
@@ -428,6 +531,18 @@ export function createStation(scene, state) {
   }
   function rod(parent, x, z, y0, y1, r = 0.035, mat = null) {
     return addCyl(parent, mat || M.steelDark, r, r, Math.abs(y1 - y0), x, (y0 + y1) / 2, z, { seg: 8, cast: false });
+  }
+  // Diagonal strut between two points (column brackets, canopy braces).
+  const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sd = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+  function strut(parent, x1, y1, z1, x2, y2, z2, r = 0.045, mat = null) {
+    _sa.set(x1, y1, z1); _sb.set(x2, y2, z2); _sd.subVectors(_sb, _sa);
+    const len = _sd.length();
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat || M.steelDark);
+    m.position.copy(_sa).lerp(_sb, 0.5);
+    m.quaternion.setFromUnitVectors(_up, _sd.normalize());
+    m.castShadow = false;
+    parent.add(m);
+    return m;
   }
   /** Plane whose UVs are scaled so a tiling texture keeps a constant world scale. */
   function pavingPlane(parent, mat, w, d, x, y, z, tile = 3) {
@@ -468,6 +583,11 @@ export function createStation(scene, state) {
     fixedGlass: [], mullions: [], indicators: [], facadeGlass: [],
     facadeMullions: [], concCols: [], ceilLights: [], fencePosts: [],
     stairSteps: [], stairNosings: [], planters: [],
+    // Roof / platform / concourse repeated detail (all instanced, shared geos)
+    coping: [], doorMarks: [], edgeSegs: [], skylightBars: [], downpipes: [],
+    ledChannels: [], ledStrips: [], pendLights: [], pendRods: [], archLights: [],
+    fireBacks: [], extBodies: [], extTops: [], helpFrames: [], labelBacks: [],
+    colCollars: [],
   };
   const put = (list, x, y, z, sx, sy, sz, ry = 0, rz = 0, rx = 0) =>
     list.push({ p: [x, y, z], e: [rx, ry, rz], s: [sx, sy, sz] });
@@ -507,18 +627,23 @@ export function createStation(scene, state) {
   // PTFE tensile membrane roof
   // ===========================================================================
   const roofGroup = new THREE.Group(); roofGroup.name = "PTFE-roof"; group.add(roofGroup);
+  const roofDetail = new THREE.Group(); roofDetail.name = "roof-detail"; roofGroup.add(roofDetail);
   {
-    const segX = 72, segZ = 26;
+    // Membrane: higher-res grid, faces skipped over the skylight bands so the
+    // translucent strips sit in real openings (no double-surface artifacts).
+    const segX = 120, segZ = 56;
     const pos = [], uv = [], idx = [];
     for (let ix = 0; ix <= segX; ix++) {
       const x = -ROOF_HALF_L + (ix / segX) * ROOF_HALF_L * 2;
       for (let iz = 0; iz <= segZ; iz++) {
         const z = -ROOF_HALF_W + (iz / segZ) * ROOF_HALF_W * 2;
         pos.push(x, membraneY(x, z), z);
-        uv.push(x / 7.5, (z + ROOF_HALF_W) / 3.5);
+        uv.push(x / 6, (z + ROOF_HALF_W) / 6); // one texture tile = 6x6 m
       }
     }
     for (let ix = 0; ix < segX; ix++) for (let iz = 0; iz < segZ; iz++) {
+      const zm = -ROOF_HALF_W + ((iz + 0.5) / segZ) * ROOF_HALF_W * 2;
+      if (inSkylightBand(zm)) continue;
       const a = ix * (segZ + 1) + iz, b = a + segZ + 1;
       idx.push(a, b, a + 1, b, b + 1, a + 1);
     }
@@ -533,34 +658,120 @@ export function createStation(scene, state) {
     roofGroup.add(membrane);
     roofGroup.userData.membrane = membrane;
 
-    // Longitudinal edge beams following the wave (signature edge)
+    // Translucent skylight strips over both tracks, raised 5 cm on the same
+    // membrane surface; frame bars (instanced below) break up the strip.
+    const skylightMeshes = [];
+    for (const band of SKYLIGHT_BANDS) {
+      const sSegZ = 4, sPos = [], sUv = [], sIdx = [];
+      for (let ix = 0; ix <= segX; ix++) {
+        const x = -ROOF_HALF_L + (ix / segX) * ROOF_HALF_L * 2;
+        for (let iz = 0; iz <= sSegZ; iz++) {
+          const z = band.c - band.hw + (iz / sSegZ) * band.hw * 2;
+          sPos.push(x, membraneY(x, z) + 0.05, z);
+          sUv.push(x / 3, iz / sSegZ);
+        }
+      }
+      for (let ix = 0; ix < segX; ix++) for (let iz = 0; iz < sSegZ; iz++) {
+        const a = ix * (sSegZ + 1) + iz, b = a + sSegZ + 1;
+        sIdx.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute("position", new THREE.Float32BufferAttribute(sPos, 3));
+      sg.setAttribute("uv", new THREE.Float32BufferAttribute(sUv, 2));
+      sg.setIndex(sIdx); sg.computeVertexNormals();
+      const strip = new THREE.Mesh(sg, M.skylight);
+      strip.name = "skylight-strip"; strip.renderOrder = 5;
+      strip.castShadow = false; strip.receiveShadow = false;
+      roofGroup.add(strip); skylightMeshes.push(strip);
+      // Transverse frame bars every 3 m (instanced, one draw call both bands)
+      for (let x = -90; x <= 90; x += 3)
+        put(inst.skylightBars, x, membraneY(x, band.c) + 0.08, band.c, 0.1, 0.07, band.hw * 2 + 0.16,
+          0, 0, Math.atan(-membraneSlopeZ(x, band.c)));
+    }
+    roofGroup.userData.skylights = skylightMeshes;
+
+    // --- Steelwork tubes merged into a handful of draw calls -------------------
+    const tubeGeo = (pts, r, seg, rad) =>
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), seg, r, rad, false);
+    const along = (zFixed, yOff, step, x0 = -ROOF_HALF_L, x1 = ROOF_HALF_L) => {
+      const pts = [];
+      for (let x = x0; x <= x1 + 0.01; x += step) pts.push(new THREE.Vector3(x, membraneY(x, zFixed) + yOff, zFixed));
+      return pts;
+    };
+    const across = (xFixed, yOff, step) => {
+      const pts = [];
+      for (let z = -ROOF_HALF_W; z <= ROOF_HALF_W + 0.01; z += step) pts.push(new THREE.Vector3(xFixed, membraneY(xFixed, z) + yOff, z));
+      return pts;
+    };
+    const merged = (geos, mat, parent, name, cast = true) => {
+      if (!geos.length) return null;
+      const g = mergeGeometries(geos, false);
+      geos.forEach((x) => x.dispose());
+      const m = new THREE.Mesh(g, mat);
+      m.name = name; m.castShadow = cast; m.receiveShadow = true;
+      parent.add(m); return m;
+    };
+    const geosTop = [], geosTopCable = [], geosUnderRib = [], geosUnderCable = [], geosGutter = [];
+    // Transverse ribs over the top (bay rhythm from above) + at both ends
+    for (let x = -90; x <= 90; x += 12) geosTop.push(tubeGeo(across(x, 0.05, 2.35), 0.07, 28, 5));
+    for (const ex of [-ROOF_HALF_L, ROOF_HALF_L]) geosTop.push(tubeGeo(across(ex, -0.1, 2.35), 0.13, 28, 6));
+    // Longitudinal tension cables over the top (panel-seam lines every ~2.1 m)
+    for (const z of [-12.6, -10.5, -8.4, -6.3, -4.2, 4.2, 6.3, 8.4, 10.5, 12.6])
+      geosTopCable.push(tubeGeo(along(z, 0.045, 3, -90, 90), 0.03, 60, 5));
+    // Ridge cap + skylight edge/centre rails + top edge cables
+    geosTop.push(tubeGeo(along(0, 0.09, 6), 0.09, 48, 6));
+    for (const band of SKYLIGHT_BANDS)
+      for (const dz of [-band.hw, 0, band.hw])
+        geosTop.push(tubeGeo(along(band.c + dz, 0.08, 6, -90, 90), dz === 0 ? 0.04 : 0.055, 56, 5));
+    for (const side of [-1, 1]) geosTop.push(tubeGeo(along(side * ROOF_HALF_W, 0.06, 6), 0.07, 56, 6));
+    // Underside arch ribs (every 12 m) + longitudinal cables
+    for (let x = -90; x <= 90; x += 12) geosUnderRib.push(tubeGeo(across(x, -0.16, 2.35), 0.12, 28, 6));
+    for (const z of [-10.5, -7, -3.5, 3.5, 7, 10.5])
+      geosUnderCable.push(tubeGeo(along(z, -0.3, 6, -90, 90), 0.032, 56, 5));
+    // Gutters outside both edges, following the wave
     for (const side of [-1, 1]) {
       const pts = [];
-      for (let x = -ROOF_HALF_L; x <= ROOF_HALF_L; x += 6)
-        pts.push(new THREE.Vector3(x, membraneY(x, side * ROOF_HALF_W) - 0.10, side * ROOF_HALF_W));
-      const tube = new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 72, 0.24, 8), M.whiteSteel);
-      tube.castShadow = true;
-      roofGroup.add(tube);
+      for (let x = -ROOF_HALF_L; x <= ROOF_HALF_L + 0.01; x += 6)
+        pts.push(new THREE.Vector3(x, membraneY(x, side * ROOF_HALF_W) - 0.42, side * (ROOF_HALF_W + 0.42)));
+      geosGutter.push(tubeGeo(pts, 0.13, 64, 7));
     }
-    // Transverse arch ribs under the membrane, every 12 m
-    for (let x = -90; x <= 90; x += 12) {
-      const pts = [];
-      for (let z = -ROOF_HALF_W; z <= ROOF_HALF_W; z += 2.3)
-        pts.push(new THREE.Vector3(x, membraneY(x, z) - 0.16, z));
-      const rib = new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.15, 6), M.whiteSteel);
-      rib.castShadow = true;
-      roofGroup.add(rib);
+    roofGroup.userData.topSteel = merged(geosTop, M.edgeSteel, roofGroup, "roof-top-steel", true);
+    merged(geosTopCable, M.edgeSteel, roofDetail, "roof-top-cables", false);
+    merged(geosUnderRib, M.whiteSteel, roofGroup, "roof-under-ribs", true);
+    merged(geosUnderCable, M.steelDark, roofDetail, "roof-under-cables", false);
+    roofGroup.userData.gutter = merged(geosGutter, M.gutter, roofGroup, "roof-gutters", false);
+    roofGroup.userData.roofDetail = roofDetail;
+
+    // Segmented edge beam (instanced boxes following the edge slope) replaces
+    // the old inflated white tube; gutter brackets + downpipes hang from it.
+    for (const side of [-1, 1]) {
+      for (let x = -91.5; x < 91.5; x += 3) {
+        const xm = x + 1.5;
+        put(inst.edgeSegs, xm, membraneY(xm, side * ROOF_HALF_W) - 0.24, side * (ROOF_HALF_W + 0.04),
+          3.06, 0.44, 0.34, 0, Math.atan(membraneSlopeX(xm, side * ROOF_HALF_W)), 0);
+      }
+      for (let x = -84; x <= 84; x += 12)
+        put(inst.edgeSegs, x, membraneY(x, side * ROOF_HALF_W) - 0.38, side * (ROOF_HALF_W + 0.26),
+          0.09, 0.09, 0.6);
+      // Downpipes from gutter to ground (instanced cylinders, clear of lifts)
+      const liftX = LIFT_X[String(side)];
+      for (let x = -84; x <= 84; x += 12) {
+        if (Math.abs(x - liftX) < 4) continue;
+        const gY = membraneY(x, side * ROOF_HALF_W) - 0.52;
+        const len = gY - (GROUND_Y + 0.2);
+        put(inst.downpipes, x, (gY + GROUND_Y + 0.2) / 2, side * (ROOF_HALF_W + 0.42), 0.085, len, 0.085);
+        put(inst.downpipes, x, GROUND_Y + 0.32, side * (ROOF_HALF_W + 0.42), 0.12, 0.3, 0.12);
+        for (let y = GROUND_Y + 2.5; y < gY - 1; y += 5)
+          put(inst.edgeSegs, x, y, side * (ROOF_HALF_W - 0.35), 0.08, 0.08, 0.85);
+      }
     }
-    // Longitudinal tension cables under the membrane
-    for (const z of [-10.5, -7, -3.5, 3.5, 7, 10.5]) {
-      const pts = [];
-      for (let x = -ROOF_HALF_L + 3; x <= ROOF_HALF_L - 3; x += 9)
-        pts.push(new THREE.Vector3(x, membraneY(x, z) - 0.30, z));
-      const cable = new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 48, 0.035, 5), M.steelDark);
-      roofGroup.add(cable);
+    // Ridge antenna masts with aviation beacons (blink at night in update)
+    const beaconGeo = new THREE.SphereGeometry(0.1, 10, 8);
+    for (const ax of [-84, 84]) {
+      const baseY = membraneY(ax, 0);
+      addCyl(roofDetail, M.steelDark, 0.015, 0.04, 2.0, ax, baseY + 1.0, 0, { seg: 6, cast: false });
+      const b = new THREE.Mesh(beaconGeo, M.beacon);
+      b.position.set(ax, baseY + 2.05, 0); roofDetail.add(b);
     }
   }
 
@@ -570,6 +781,7 @@ export function createStation(scene, state) {
   const detailGroup = new THREE.Group(); detailGroup.name = "small-detail"; group.add(detailGroup);
   const mullionSeen = { "1": new Set(), "-1": new Set() };
   const leafDefs = []; // {side, doorX, dir, y, z}
+  const labelDefs = []; // {side, doorX, cell:[col,row]} for the instanced atlas labels
 
   for (const side of [1, -1]) {
     const sKey = String(side);
@@ -585,10 +797,15 @@ export function createStation(scene, state) {
     pavingPlane(group, std(0xffffff, 0.94, 0, { map: platformPaveTex }), LEN, mainDepth, 0, PLAT_Y + 0.012, mainC);
     for (const [a, b] of backStripSegs)
       pavingPlane(group, std(0xffffff, 0.94, 0, { map: platformPaveTex }), b - a, BACK_Z - 8.4, (a + b) / 2, PLAT_Y + 0.012, side * ((8.4 + BACK_Z) / 2));
-    // Edge warning line + tactile strip (segmented at wells for the tactile top UV)
-    addBox(group, M.edgeLine, LEN, 0.024, 0.14, 0, PLAT_Y + 0.014, side * (EDGE_Z + 0.32), { cast: false });
-    addBox(group, M.tactile, LEN, 0.026, 0.46, 0, PLAT_Y + 0.015, side * (EDGE_Z + 0.74), { cast: false });
-    addBox(group, M.darkMetal, LEN, 0.03, 0.16, 0, PLAT_Y + 0.008, side * (EDGE_Z + 0.05), { cast: false });
+    // Platform edge: white line in the PSD gap, segmented stone coping at the
+    // very edge, blister tactile strip (true-scale domes via pavingPlane UVs)
+    // and the yellow passenger waiting line behind it.
+    addBox(group, M.edgeLine, LEN, 0.024, 0.12, 0, PLAT_Y + 0.014, side * (EDGE_Z + 0.2), { cast: false });
+    for (let x = -88.5; x < 90; x += 3)
+      put(inst.coping, x + 1.5, PLAT_Y + 0.016, side * (EDGE_Z + 0.08), 2.92, 0.032, 0.24);
+    addBox(group, M.yellowPaint, LEN, 0.02, 0.5, 0, PLAT_Y + 0.012, side * (EDGE_Z + 0.76), { cast: false });
+    pavingPlane(group, M.tactile, LEN, 0.46, 0, PLAT_Y + 0.024, side * (EDGE_Z + 0.76), 0.54);
+    addBox(group, M.yellowPaint, LEN, 0.02, 0.12, 0, PLAT_Y + 0.016, side * (EDGE_Z + 1.28), { cast: false });
     // Under-platform girders + cross beams
     addBox(group, M.concreteDark, LEN, 0.72, 0.5, 0, 0.24, side * (BACK_Z - 0.35));
     addBox(group, M.concreteDark, LEN, 0.6, 0.42, 0, 0.3, side * (EDGE_Z + 0.35));
@@ -619,6 +836,14 @@ export function createStation(scene, state) {
       const h = topY - PLAT_Y;
       put(inst.roofCols, x, PLAT_Y + h / 2, side * (BACK_Z - 0.7), 0.38, h, 0.38);
       addBox(group, M.steelDark, 0.7, 0.12, 0.7, x, PLAT_Y + 0.06, side * (BACK_Z - 0.7), { cast: false });
+      // Cladding collar + diagonal bracket strut tying the column head back
+      // into the membrane underside toward the ridge.
+      put(inst.colCollars, x, PLAT_Y + 1.25, side * (BACK_Z - 0.7), 0.47, 0.2, 0.47);
+      put(inst.colCollars, x, PLAT_Y + h - 0.55, side * (BACK_Z - 0.7), 0.47, 0.2, 0.47);
+      strut(detailGroup, x, topY - 0.85, side * (BACK_Z - 0.7),
+        x, membraneY(x, side * 9.6) - 0.38, side * 9.6, 0.055, M.whiteSteel);
+      strut(detailGroup, x, topY - 0.45, side * (BACK_Z - 0.7),
+        x, membraneY(x, side * 11.2) - 0.32, side * 11.2, 0.04, M.steelDark);
     }
 
     // --- Louvered side screen (instanced vertical fins) ------------------------
@@ -658,15 +883,20 @@ export function createStation(scene, state) {
       }
       addMullion(b);
     }
-    for (const c of TRAIN_DOOR_CENTRES) {
+    TRAIN_DOOR_CENTRES.forEach((c, doorIdx) => {
       // header transom above each opening + jambs + indicator lamp
       put(inst.fixedGlass, c, PSD_TOP - 0.16, psdZ, PSD_OPEN_HALF * 2, 0.3, 0.05);
       addMullion(c - PSD_OPEN_HALF); addMullion(c + PSD_OPEN_HALF);
       put(inst.indicators, c, PSD_TOP + 0.04, psdZ + side * 0.13, 0.38, 0.1, 0.06);
+      // Car/door header label plate (atlas cell: col = door A-D, row = car 1-8)
+      labelDefs.push({ side, doorX: c, cell: [doorIdx % 4, Math.floor(doorIdx / 4)] });
+      put(inst.labelBacks, c, PSD_TOP - 0.16, psdZ + side * 0.055, 1.26, 0.36, 0.05);
+      // Yellow threshold mark on the floor aligned to this doorway (instanced)
+      put(inst.doorMarks, c, PLAT_Y + 0.028, side * (EDGE_Z + 1.62), PSD_OPEN_HALF * 2, 0.014, 0.16);
       // two sliding leaves per doorway
       leafDefs.push({ side, doorX: c, dir: -1, y: PLAT_Y + 1.06, z: psdZ + side * 0.05 });
       leafDefs.push({ side, doorX: c, dir: 1, y: PLAT_Y + 1.06, z: psdZ + side * 0.05 });
-    }
+    });
     for (const endX of [-HALF_LEN, HALF_LEN])
       addBox(group, M.steelDark, 0.2, STATION.psdHeight, 0.2, endX, PLAT_Y + STATION.psdHeight / 2, psdZ, { cast: false });
 
@@ -696,17 +926,25 @@ export function createStation(scene, state) {
       addBox(bench, M.wood, 3.0, 0.09, 0.55, 0, 0.46, 0.05);
       addBox(bench, M.wood, 3.0, 0.42, 0.08, 0, 0.78, 0.32, { rx: -0.16 });
       for (const lx of [-1.3, 1.3]) addBox(bench, M.benchSteel, 0.1, 0.46, 0.52, lx, 0.23, 0.05, { cast: false });
+      // Armrests / seat dividers
+      for (const lx of [-1.45, -0.5, 0.5, 1.45]) {
+        addBox(bench, M.benchSteel, 0.07, 0.05, 0.5, lx, 0.66, 0.06, { cast: false });
+        addBox(bench, M.benchSteel, 0.07, 0.2, 0.07, lx, 0.56, 0.22, { cast: false });
+      }
       group.add(bench);
     }
     for (const x of [-80, -60, -30, 30, 60, 80]) {
+      // Paired general-waste + recycling bins
       const bin = new THREE.Group(); bin.position.set(x, PLAT_Y, side * (BACK_Z - 1.35));
       addCyl(bin, M.binGreen, 0.28, 0.24, 0.74, 0, 0.37, 0, { seg: 12 });
       addCyl(bin, M.darkMetal, 0.3, 0.3, 0.07, 0, 0.76, 0, { seg: 12, cast: false });
+      addCyl(bin, M.steelDark, 0.24, 0.21, 0.66, 0.62, 0.33, 0, { seg: 12, cast: false });
+      addCyl(bin, M.yellowPaint, 0.26, 0.26, 0.06, 0.62, 0.68, 0, { seg: 12, cast: false });
       group.add(bin);
     }
     // Poster / route-map panels beside the benches
     for (const x of [-20, 20]) {
-      const panel = new THREE.Group(); panel.position.set(x, PLAT_Y, side * (BACK_Z - 0.55));
+      const panel = new THREE.Group(); panel.position.set(x, PLAT_Y, side * (BACK_Z - 0.38));
       addBox(panel, M.darkMetal, 1.5, 2.05, 0.12, 0, 1.25, 0);
       const face = new THREE.Mesh(new THREE.PlaneGeometry(1.34, 1.9), x < 0 ? posterMat : routeMat);
       face.position.set(0, 1.25, -side * 0.07); face.rotation.y = side > 0 ? Math.PI : 0;
@@ -714,24 +952,39 @@ export function createStation(scene, state) {
       for (const lx of [-0.55, 0.55]) addBox(panel, M.steelDark, 0.09, 0.35, 0.09, lx, 0.17, side * -0.1, { cast: false });
       group.add(panel);
     }
-    // Help points on the back wall
+    // Help points on the back wall, yellow-framed for visibility (instanced frame)
     for (const x of [-36, 36]) {
+      put(inst.helpFrames, x, PLAT_Y + 0.55, side * (BACK_Z - 0.27), 0.6, 0.88, 0.06);
       const hp = new THREE.Group(); hp.position.set(x, PLAT_Y + 0.55, side * (BACK_Z - 0.36));
       addBox(hp, M.darkMetal, 0.46, 0.72, 0.12, 0, 0, 0, { cast: false });
       signPlane(hp, helpTex, 0.4, 0.64, 0, 0, -side * 0.07, side > 0 ? Math.PI : 0);
       group.add(hp);
+      // Amber beacon above the help point (glows via ledWarm material)
+      addBox(detailGroup, M.ledWarm, 0.34, 0.09, 0.1, x, PLAT_Y + 1.12, side * (BACK_Z - 0.34), { cast: false, recv: false });
     }
-    // Vending machines near the platform ends
-    for (const x of [-82, 82]) makeVending(group, x, PLAT_Y, side * (BACK_Z - 0.85), side);
-    // Station name boards along the back wall (above bench line)
+    // Fire points: red backplate + sign, extinguisher body/top instanced
+    for (const x of [-66, -24, 24, 66]) {
+      put(inst.fireBacks, x, PLAT_Y + 1.12, side * (BACK_Z - 0.31), 0.66, 1.5, 0.07);
+      put(inst.extBodies, x, PLAT_Y + 0.78, side * (BACK_Z - 0.5), 0.085, 0.46, 0.085);
+      put(inst.extTops, x, PLAT_Y + 1.06, side * (BACK_Z - 0.5), 0.032, 0.14, 0.032);
+      signPlane(detailGroup, fireTex, 0.58, 0.44, x, PLAT_Y + 1.62, side * (BACK_Z - 0.36), side > 0 ? Math.PI : 0);
+    }
+    // Vending machines at the platform ends and near mid-platform
+    for (const x of [-82, -16, 16, 82]) makeVending(group, x, PLAT_Y, side * (BACK_Z - 0.85), side);
+    // Station name boards flush-mounted on the louver screen mid-rail
+    // (double-faced: reads from the platform and from the street side)
     for (const x of benchX) {
-      const g = new THREE.Group(); g.position.set(x, 2.72, side * (BACK_Z - 0.42));
-      addBox(g, M.darkMetal, 7.2, 1.0, 0.09, 0, 0, side * 0.1, { cast: false });
-      signPlane(g, nameTex, 7.1, 0.92, 0, 0, -side * 0.045, side > 0 ? Math.PI : 0);
+      const g = new THREE.Group(); g.position.set(x, 4.82, side * (BACK_Z - 0.12));
+      addBox(g, M.darkMetal, 7.2, 1.0, 0.09, 0, 0, 0, { cast: false });
+      signPlane(g, nameTex, 7.1, 0.92, 0, 0, -side * 0.05, side > 0 ? Math.PI : 0);
+      signPlane(g, nameTex, 7.1, 0.92, 0, 0, side * 0.05, side > 0 ? 0 : Math.PI);
       group.add(g);
-      addBox(group, M.steelDark, 0.06, 0.5, 0.75, x - 2.6, 3.3, side * (BACK_Z - 0.05), { cast: false });
-      addBox(group, M.steelDark, 0.06, 0.5, 0.75, x + 2.6, 3.3, side * (BACK_Z - 0.05), { cast: false });
+      for (const bx of [x - 2.6, x + 2.6])
+        addBox(group, M.steelDark, 0.07, 0.07, 0.45, bx, 5.34, side * (BACK_Z + 0.08), { cast: false });
     }
+    // Hanging LIFT sign at the lift bridge so the step-free route reads at platform level
+    doubleSign(detailGroup, liftSignTex, 2.2, 0.55, liftX + 3.2, 3.85, side * 9.6, Math.PI / 2);
+    rod(detailGroup, liftX + 3.2, side * 9.6, 4.13, membraneY(liftX + 3.2, side * 9.6) - 0.3, 0.025);
     // Exterior name board on the louver screen (seen from a drone / street)
     {
       const g = new THREE.Group(); g.position.set(0, 4.82, side * (BACK_Z + 0.52));
@@ -755,14 +1008,14 @@ export function createStation(scene, state) {
       rod(group, x, side * 6.1, 4.55, membraneY(x, side * 6.1) - 0.3, 0.03);
       rod(group, x, side * 7.9, 4.55, membraneY(x, side * 7.9) - 0.3, 0.03);
     }
-    // Hanging clock at platform centre
-    {
+    // Hanging double-faced clocks (two per platform)
+    for (const cxk of [-28, 28]) {
       const clockMats = [M.darkMetal, signMat(clockTex), signMat(clockTex)];
       const clock = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.14, 24), clockMats);
       clock.rotation.z = Math.PI / 2;
-      clock.position.set(28, 4.35, side * 7.6);
+      clock.position.set(cxk, 4.35, side * 7.6);
       group.add(clock);
-      rod(group, 28, side * 7.6, 4.73, membraneY(28, side * 7.6) - 0.3, 0.03);
+      rod(group, cxk, side * 7.6, 4.73, membraneY(cxk, side * 7.6) - 0.3, 0.03);
     }
     // CCTV domes + PA speakers (low-detail group, hidden on low quality)
     for (const x of [-66, -33, 0, 33, 66]) {
@@ -779,10 +1032,12 @@ export function createStation(scene, state) {
       addBox(detailGroup, M.whiteSteel, 0.55, 0.24, 0.22, x, 3.05, side * (BACK_Z - 0.45), { cast: false });
       addBox(detailGroup, M.steelDark, 0.08, 0.08, 0.6, x, 3.12, side * (BACK_Z - 0.05), { cast: false });
     }
-    // Linear LED strips under the roof over each platform
+    // Linear LED strips in steel channels under the roof (instanced, 2 draws)
     for (let x = -84; x <= 84; x += 12) {
-      const strip = addBox(detailGroup, M.ledStrip, 10.5, 0.06, 0.16, x + 6, membraneY(x + 6, side * 7.2) - 0.38, side * 7.2, { cast: false, recv: false });
-      strip.rotation.z = 0;
+      const cy = membraneY(x + 6, side * 7.2);
+      put(inst.ledChannels, x + 6, cy - 0.32, side * 7.2, 11.2, 0.09, 0.26);
+      put(inst.ledStrips, x + 6, cy - 0.39, side * 7.2, 10.8, 0.05, 0.15);
+      rod(detailGroup, x + 1, side * 7.2, cy - 0.3, membraneY(Math.max(x + 1, -90), side * 7.2) - 0.28, 0.02);
     }
     // Platform-end "RL09" totem signs just outside the PSD line ends
     for (const endS of [-1, 1])
@@ -894,6 +1149,22 @@ export function createStation(scene, state) {
     // Floor + ceiling slabs
     addBox(group, M.concreteDark, CONC_HALF_LEN * 2, 0.4, CONC_HALF_W * 2 + 0.4, 0, CONC_Y - 0.2, 0);
     pavingPlane(group, std(0xffffff, 0.9, 0, { map: concoursePaveTex }), CONC_HALF_LEN * 2, CONC_HALF_W * 2, 0, CONC_Y + 0.012, 0);
+    // Paid-area floor tint beyond the fare gates + wayfinding floor lines:
+    // orange spine along the hall, cross lines to the platform stairs, and
+    // tactile guidance paths along both facades to the stone-free lift doors.
+    for (const side of [1, -1]) {
+      pavingPlane(group, std(0xd9c4a3, 0.9, 0, { map: concoursePaveTex }), CONC_HALF_LEN * 2, CONC_HALF_W - 6.4,
+        0, CONC_Y + 0.02, side * ((6.4 + CONC_HALF_W) / 2));
+      pavingPlane(group, M.tactile, CONC_HALF_LEN * 2 - 4, 0.42, 0, CONC_Y + 0.024, side * 12.3, 0.54);
+    }
+    addBox(group, M.orange, CONC_HALF_LEN * 2 - 6, 0.014, 0.2, 0, CONC_Y + 0.022, 0, { cast: false });
+    for (const gx of [-20, 20])
+      addBox(group, M.orange, 0.2, 0.014, 24, gx, CONC_Y + 0.022, 0, { cast: false });
+    // Dark ceiling beams + steel fascia trimmer beams over each stair well
+    for (const bz of [-10, -5, 5, 10])
+      addBox(group, M.steelDark, CONC_HALF_LEN * 2, 0.2, 0.45, 0, CONC_CEIL - 0.08, bz, { cast: false });
+    for (const side of [1, -1]) for (const wc of WELLS)
+      addBox(group, M.steelDark, WELL_HALF * 2, 0.34, 0.28, wc, CONC_CEIL + 0.02, side * 8.45, { cast: false });
     // Ceiling: central slab + back-strip segments mirroring the platform wells
     addBox(group, M.concreteDark, CONC_HALF_LEN * 2, 0.35, 16.8, 0, CONC_CEIL + 0.18, 0, { cast: false });
     for (const side of [1, -1])
@@ -971,6 +1242,28 @@ export function createStation(scene, state) {
       signPlane(group, nameTexPlain, 5.6, 0.85, endS * 64.6, CONC_CEIL + 0.1, 0, endS > 0 ? Math.PI / 2 : -Math.PI / 2);
       // path from stair foot to outside the site fence
       pavingPlane(group, std(0xffffff, 0.95, 0, { map: platformPaveTex }), 16, 4, endS * 82, GROUND_Y + 0.06, 0);
+      // Translucent canopy following the external stair slope + slim posts
+      const botX = cx - dir * 5.5, topX = cx + dir * 5.5;
+      const canCY = (GROUND_Y + CONC_Y) / 2 + 2.75, canRot = dir * Math.atan2(CONC_Y - (GROUND_Y + 0.1), 11);
+      const canopy = addBox(group, M.glassFacade, 12.6, 0.08, 4.0, cx, canCY, laneZ, { cast: false });
+      canopy.rotation.z = canRot;
+      for (const s of [-1, 1]) {
+        const rail = addBox(group, M.edgeSteel, 12.6, 0.12, 0.14, cx, canCY + 0.02, laneZ + s * 1.95, { cast: false });
+        rail.rotation.z = canRot;
+      }
+      for (const px of [botX - dir * 0.6, topX + dir * 0.6]) {
+        const stairYat = px <= Math.max(botX, topX) && px >= Math.min(botX, topX)
+          ? (GROUND_Y + 0.1) + ((px - botX) / (topX - botX || 1)) * (CONC_Y - (GROUND_Y + 0.1)) : CONC_Y;
+        const canYat = canCY + Math.tan(canRot) * (px - cx);
+        for (const pz of [laneZ - 1.7, laneZ + 1.7])
+          rod(group, px, pz, stairYat + 0.1, canYat, 0.04, M.steel);
+      }
+      // Entrance totem sign at the stair foot
+      const totX = endS * 78, totZ = laneZ + (endS > 0 ? 3.4 : -3.4);
+      addCyl(group, M.steelDark, 0.06, 0.09, 3.4, totX, GROUND_Y + 1.75, totZ, { seg: 8 });
+      addBox(group, M.darkMetal, 3.4, 1.0, 0.12, totX, GROUND_Y + 3.15, totZ, { cast: false })
+        .rotation.y = endS > 0 ? Math.PI / 2 : -Math.PI / 2;
+      signPlane(group, entranceTex, 3.3, 0.92, totX + endS * 0.08, GROUND_Y + 3.15, totZ, endS > 0 ? Math.PI / 2 : -Math.PI / 2);
     }
 
     // --- Fare gates + screening (paid line at z=±6.2) -------------------------
@@ -987,6 +1280,12 @@ export function createStation(scene, state) {
         // glass flap barrier inside the lane
         addBox(detailGroup, M.glass, 0.04, 0.85, 0.7, gx, CONC_Y + 0.43, gateZ + side * 0.15, { cast: false });
       }
+      // Lane-number signs facing the landside queue + green arch indicators
+      [-4.5, -1.5, 1.5, 4.5].forEach((gx, li) => {
+        signPlane(detailGroup, laneTex(li + 1), 1.5, 0.38, gx, CONC_Y + 2.32, gateZ - side * 0.95, side > 0 ? Math.PI : 0);
+      });
+      for (const sx of [-1.5, 1.5])
+        put(inst.archLights, sx - 1.05, CONC_Y + 2.42, gateZ - side * 1.9, 0.36, 0.08, 0.1);
       // glass fence preventing bypass either side of the lanes
       for (const seg of [[-19, -6.2], [6.2, 19]]) {
         const len = seg[1] - seg[0], cx = (seg[0] + seg[1]) / 2;
@@ -1021,6 +1320,15 @@ export function createStation(scene, state) {
     }
 
     // --- Ticket machines island, office booth, retail / toilets --------------
+    // Overhead TICKETS sign + warm pendant line lights over the island (instanced)
+    doubleSign(detailGroup, ticketSignTex, 3.4, 0.85, 0, CONC_Y + 2.72, -0.2, 0);
+    rod(detailGroup, -1.4, -0.2, CONC_Y + 3.15, CONC_CEIL, 0.025);
+    rod(detailGroup, 1.4, -0.2, CONC_Y + 3.15, CONC_CEIL, 0.025);
+    for (const x of [-16, -8, 0, 8, 16]) {
+      put(inst.pendLights, x, CONC_Y + 2.55, 0, 3.2, 0.07, 0.2);
+      put(inst.pendRods, x - 1.2, (CONC_Y + 2.59 + CONC_CEIL) / 2, 0, 0.025, CONC_CEIL - (CONC_Y + 2.59), 0.025);
+      put(inst.pendRods, x + 1.2, (CONC_Y + 2.59 + CONC_CEIL) / 2, 0, 0.025, CONC_CEIL - (CONC_Y + 2.59), 0.025);
+    }
     for (const x of [-2.4, 0, 2.4]) {
       const tm = new THREE.Group(); tm.position.set(x, CONC_Y, -0.2);
       addBox(tm, std(0x2b3947, 0.5, 0.4), 1.05, 1.75, 0.55, 0, 0.87, 0, { cast: false });
@@ -1101,6 +1409,13 @@ export function createStation(scene, state) {
     }
     addBox(tower, M.steelDark, 3.6, 0.35, 3.3, 0, topY + 0.15, 0);
     signPlane(tower, liftSignTex, 2.6, 0.65, 0, topY - 0.25, side * 1.68, side > 0 ? 0 : Math.PI);
+    // Street-level lift door on the outward face + entrance canopy + call panel
+    addBox(tower, M.darkMetal, 1.25, 2.2, 0.08, 0, GROUND_Y + 1.4, side * 1.46, { cast: false });
+    addBox(tower, M.stainless, 0.05, 0.5, 0.06, 0, GROUND_Y + 1.4, side * 1.54, { cast: false });
+    addBox(tower, M.whiteSteel, 1.9, 0.08, 0.95, 0, GROUND_Y + 2.68, side * 1.85, { cast: false });
+    strut(tower, -0.8, GROUND_Y + 2.45, side * 1.45, -0.8, GROUND_Y + 2.66, side * 2.2, 0.03, M.steelDark);
+    strut(tower, 0.8, GROUND_Y + 2.45, side * 1.45, 0.8, GROUND_Y + 2.66, side * 2.2, 0.03, M.steelDark);
+    addBox(tower, M.ledWarm, 0.16, 0.3, 0.06, 0.85, GROUND_Y + 1.3, side * 1.5, { cast: false, recv: false });
     // Cab parked mid-travel on one tower, at platform level on the other
     const parkedY = side > 0 ? CONC_Y : PLAT_Y;
     addBox(tower, M.stainless, 2.1, 2.25, 1.9, 0, parkedY + 1.15, 0, { cast: false });
@@ -1179,6 +1494,22 @@ export function createStation(scene, state) {
     // old platform remnant + a low fence
     addBox(old, M.concreteDark, 22, 0.55, 3.2, 0, 0.28, 6.6);
     addBox(old, M.steelDark, 22, 0.5, 0.08, 0, 0.85, 8.1, { cast: false });
+    // Interpretive plaque, heritage lamp, bench and shade trees
+    for (const px of [-0.7, 0.7]) addCyl(old, M.steelDark, 0.04, 0.04, 1.0, 5.5 + px, 0.5, 8.6, { seg: 6, cast: false });
+    const plaque = signPlane(old, oldSignTex, 2.0, 0.5, 5.5, 1.05, 8.62, 0);
+    plaque.rotation.x = -0.35;
+    addCyl(old, M.darkMetal, 0.05, 0.08, 3.2, -8, 1.6, 7.5, { seg: 8 });
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 8), M.ledWarm);
+    globe.position.set(-8, 3.35, 7.5); old.add(globe);
+    addBox(old, M.wood, 2.2, 0.08, 0.5, -3, 0.48, 7.2, { cast: false });
+    for (const tx of [-9, 9]) {
+      addCyl(old, M.trunk, 0.14, 0.22, 3.4, tx, 1.7, 9.5, { seg: 7 });
+      const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.7, 1), M.foliage);
+      crown.position.set(tx, 4.1, 9.5); crown.scale.y = 0.8; crown.castShadow = true; old.add(crown);
+    }
+    // Linking path from the west site gate to the preserved station
+    pavingPlane(group, std(0xffffff, 0.95, 0, { map: platformPaveTex }), 44, 3, -105, GROUND_Y + 0.06, 0, 6);
+    pavingPlane(group, std(0xffffff, 0.95, 0, { map: platformPaveTex }), 3, 26, -126, GROUND_Y + 0.06, -13, 6);
   }
 
   // ---- Build all instanced batches ------------------------------------------
@@ -1197,6 +1528,65 @@ export function createStation(scene, state) {
   buildInstanced(inst.fencePosts, unitBox, M.steel, group, { cast: false });
   buildInstanced(inst.stairSteps, unitBox, M.tread, group, {});
   buildInstanced(inst.stairNosings, unitBox, M.yellowPaint, group, { cast: false });
+  buildInstanced(inst.coping, unitBox, M.coping, group, { cast: false });
+  buildInstanced(inst.doorMarks, unitBox, M.yellowPaint, group, { cast: false, recv: false });
+  buildInstanced(inst.labelBacks, unitBox, M.darkMetal, group, { cast: false });
+  buildInstanced(inst.helpFrames, unitBox, M.yellowPaint, group, { cast: false });
+  buildInstanced(inst.fireBacks, unitBox, M.fireRed, group, { cast: false });
+  buildInstanced(inst.extBodies, unitCyl, M.fireRed, group, { cast: false });
+  buildInstanced(inst.extTops, unitCyl, M.darkMetal, group, { cast: false });
+  buildInstanced(inst.colCollars, unitBox, M.steelDark, group, { cast: false });
+  const edgeSegMesh = buildInstanced(inst.edgeSegs, unitBox, M.edgeSteel, roofGroup, { cast: true });
+  buildInstanced(inst.skylightBars, unitBox, M.edgeSteel, roofDetail, { cast: false });
+  buildInstanced(inst.downpipes, unitCyl, M.gutter, roofDetail, { cast: false });
+  buildInstanced(inst.ledChannels, unitBox, M.steelDark, detailGroup, { cast: false });
+  buildInstanced(inst.ledStrips, unitBox, M.ledStrip, detailGroup, { cast: false, recv: false });
+  buildInstanced(inst.pendLights, unitBox, M.ledWarm, detailGroup, { cast: false, recv: false });
+  buildInstanced(inst.pendRods, unitCyl, M.steelDark, detailGroup, { cast: false });
+  buildInstanced(inst.archLights, unitBox, M.signalGreen, detailGroup, { cast: false, recv: false });
+
+  // ---- PSD door/car labels: ONE InstancedMesh sampling the atlas texture -----
+  // Per-instance UV offset attribute selects the car's/door's atlas cell.
+  let doorLabelMesh = null;
+  if (labelDefs.length) {
+    const labelGeo = new THREE.PlaneGeometry(1.18, 0.3);
+    const offsets = new Float32Array(labelDefs.length * 2);
+    const labelMat = new THREE.MeshBasicMaterial({ map: doorLabelAtlasTex });
+    labelMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = "attribute vec2 aCell;\n" + shader.vertexShader.replace(
+        "#include <uv_vertex>",
+        "#include <uv_vertex>\n\tvMapUv = aCell + vMapUv * vec2(0.25, 0.125);");
+    };
+    doorLabelMesh = new THREE.InstancedMesh(labelGeo, labelMat, labelDefs.length);
+    labelDefs.forEach((L, i) => {
+      offsets[i * 2] = L.cell[0] * 0.25;
+      offsets[i * 2 + 1] = 1 - (L.cell[1] + 1) * 0.125; // flipY: row 0 is car 1 at top
+      const ry = L.side > 0 ? 0 : Math.PI;
+      _e.set(0, ry, 0); _q.setFromEuler(_e);
+      _v.set(L.doorX, PSD_TOP - 0.16, L.side * PSD_Z + L.side * 0.085);
+      _sv.set(1, 1, 1);
+      _m4.compose(_v, _q, _sv);
+      doorLabelMesh.setMatrixAt(i, _m4);
+    });
+    labelGeo.setAttribute("aCell", new THREE.InstancedBufferAttribute(offsets, 2));
+    doorLabelMesh.instanceMatrix.needsUpdate = true;
+    doorLabelMesh.castShadow = false; doorLabelMesh.receiveShadow = false;
+    group.add(doorLabelMesh);
+  }
+
+  // ---- Station lights (night/golden only; hidden by day so the day shader
+  //      stays cheap on low-end GPUs and toggling recompiles just once) -----
+  const stationLights = [];
+  function addStationLight(color, intensity, dist, x, y, z) {
+    const l = new THREE.PointLight(color, 0, dist, 1.8);
+    l.position.set(x, y, z); l.visible = false;
+    l.userData.night = intensity; l.userData.golden = intensity * 0.38;
+    group.add(l); stationLights.push(l); return l;
+  }
+  addStationLight(0xffe2b0, 110, 60, 0, 5.4, 7.5);
+  addStationLight(0xffe2b0, 110, 60, 0, 5.4, -7.5);
+  addStationLight(0xdcecf5, 85, 55, 0, 5.8, 0);
+  addStationLight(0xffd9a0, 70, 75, 0, -2.1, 0);
   const shrubMesh = buildInstanced(inst.planters,
     new THREE.IcosahedronGeometry(0.62, 1), M.foliage, group, { cast: false });
   if (shrubMesh) shrubMesh.scale.y = 1;
@@ -1234,22 +1624,127 @@ export function createStation(scene, state) {
   }
   applyPSD(state?.psdOpenFraction || 0);
 
+  // ---- Static batching pass ---------------------------------------------------
+  // The builders above emit a mesh per box (legacy pattern: ~1,200 station
+  // meshes). Here every STATIC mesh is baked into station-local space and
+  // merged by (quality bucket x material params x shadow flags x render
+  // order) into a handful of meshes, collapsing most draw calls. Dynamic /
+  // animated things stay separate: all InstancedMeshes (PSD leaves, door
+  // labels, every instanced batch), the membrane + skylight strips,
+  // multi-material PIDs/clocks, and anything sharing a per-frame-mutated
+  // material is merged only with same-material meshes (shared material
+  // object is kept, so night colour/blink updates still apply to the batch).
+  const batchedMeshes = [];
+  {
+    const matKeyFor = (m) => {
+      const mapKey = m.map ? m.map.uuid : "";
+      if (m.isMeshBasicMaterial)
+        return `B|${mapKey}|${m.color.getHexString()}|${m.transparent ? 1 : 0}|${m.opacity}|${m.side}`;
+      let s = `${m.type}|${m.color ? m.color.getHexString() : ""}|${m.roughness}|${m.metalness}|${mapKey}|${m.transparent ? 1 : 0}|${m.opacity}|${m.side}|${m.depthWrite ? 1 : 0}`;
+      if (m.emissive) s += `|${m.emissive.getHexString()}|${m.emissiveIntensity}`;
+      if (m.isMeshPhysicalMaterial) s += `|sh${m.sheen || 0}`;
+      return s;
+    };
+    scene.updateMatrixWorld(true);
+    const invRoot = group.matrixWorld.clone().invert();
+    const buckets = new Map();
+    group.traverse((obj) => {
+      if (!obj.isMesh || obj.isInstancedMesh) return;
+      if (obj.name === "PTFE-membrane" || obj.name === "skylight-strip") return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      if (mats.length !== 1 || !mats[0]) return; // multi-material PIDs/clocks stay
+      let target = group, bucketName = "core";
+      for (let a = obj; a && a !== group; a = a.parent) {
+        if (a === detailGroup) { bucketName = "detail"; target = detailGroup; break; }
+        if (a === roofDetail) { bucketName = "roofDetail"; target = roofDetail; break; }
+      }
+      const key = [bucketName, matKeyFor(mats[0]), obj.castShadow ? 1 : 0, obj.receiveShadow ? 1 : 0, obj.renderOrder || 0].join("|");
+      let b = buckets.get(key);
+      if (!b) {
+        b = { entries: [], mat: mats[0], target, cast: obj.castShadow, recv: obj.receiveShadow, order: obj.renderOrder || 0 };
+        buckets.set(key, b);
+      }
+      const g = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+      for (const attr of Object.keys(g.attributes))
+        if (attr !== "position" && attr !== "normal" && attr !== "uv") delete g.attributes[attr];
+      g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(invRoot, obj.matrixWorld));
+      b.entries.push({ obj, geo: g });
+    });
+    let removedMeshes = 0;
+    for (const b of buckets.values()) {
+      if (b.entries.length < 2) { b.entries.forEach((e) => e.geo.dispose()); continue; }
+      let mergedGeo = null;
+      try { mergedGeo = mergeGeometries(b.entries.map((e) => e.geo), false); } catch (e) { mergedGeo = null; }
+      b.entries.forEach((e) => e.geo.dispose());
+      if (!mergedGeo) continue; // keep originals untouched on any merge failure
+      for (const e of b.entries) { e.obj.parent?.remove(e.obj); e.obj.geometry.dispose(); removedMeshes++; }
+      const mesh = new THREE.Mesh(mergedGeo, b.mat);
+      mesh.name = "batched-static";
+      mesh.castShadow = b.cast; mesh.receiveShadow = b.recv; mesh.renderOrder = b.order;
+      const triCount = mergedGeo.index ? mergedGeo.index.count / 3 : mergedGeo.attributes.position.count / 3;
+      mesh.userData.castHigh = b.cast;
+      mesh.userData.bigCaster = triCount > 12000;
+      b.target.add(mesh);
+      batchedMeshes.push(mesh);
+    }
+    group.userData.batchStats = { buckets: buckets.size, mergedMeshes: batchedMeshes.length, removedMeshes };
+  }
+
   // ---- Quality ----------------------------------------------------------------
+  // high: everything + full casters. medium: merged cable detail stays (it is
+  // one draw call each) but the big instanced edge/louver casters drop out and
+  // anisotropy halves. low: no shadow casters from the station at all, small
+  // props (detailGroup + roof cables/bars/downpipes/beacons) culled entirely.
+  // Key features — PSDs, labels, signage, tactile, membrane, skylights — stay.
   const membrane = roofGroup.userData.membrane;
+  const topSteelMesh = roofGroup.userData.topSteel;
   function setQuality(level) {
     const q = QUALITY[level] || QUALITY.high;
-    detailGroup.visible = level !== "low";
-    if (membrane) membrane.castShadow = level !== "low";
-    if (louverMesh) louverMesh.castShadow = level !== "low";
-    const aniso = Math.min(8, q.anisotropy || 8);
+    const low = level === "low", medium = level === "medium";
+    detailGroup.visible = !low;
+    roofDetail.visible = !low;
+    if (membrane) membrane.castShadow = !low;
+    if (topSteelMesh) topSteelMesh.castShadow = level === "high";
+    if (edgeSegMesh) edgeSegMesh.castShadow = level === "high";
+    if (louverMesh) louverMesh.castShadow = level === "high";
+    // Batched static meshes: high = authored flags, medium = only small
+    // casters (big merged casters off), low = none (shadows off globally too).
+    for (const m of batchedMeshes)
+      m.castShadow = level === "high" ? m.userData.castHigh : medium ? (m.userData.castHigh && !m.userData.bigCaster) : false;
+    const aniso = low ? 1 : medium ? 4 : Math.min(8, q.anisotropy || 8);
     for (const t of textures) { t.anisotropy = aniso; t.needsUpdate = true; }
   }
   setQuality(state?.quality || "high");
 
+  // ---- Time-of-day lighting (no per-frame allocation; state-change only) -----
+  let lastTod = null, lastPsdFrac = -1;
+  function applyTimeOfDay(st) {
+    const tod = st?.timeOfDay || "day";
+    if (tod !== lastTod) {
+      lastTod = tod;
+      const night = tod === "night", golden = tod === "golden";
+      // LED strips: warm HDR push at night (feeds bloom), gentle by day.
+      M.ledStrip.color.setRGB(night ? 2.0 : golden ? 1.35 : 1.0, night ? 1.7 : golden ? 1.18 : 0.97, night ? 1.25 : golden ? 0.95 : 0.87);
+      M.ledWarm.color.setRGB(night ? 1.9 : golden ? 1.3 : 1.0, night ? 1.45 : golden ? 1.05 : 0.85, night ? 0.95 : golden ? 0.72 : 0.63);
+      M.skylight.emissiveIntensity = night ? 0.5 : golden ? 0.28 : 0.12;
+      for (const l of stationLights) {
+        l.visible = night || golden;
+        l.intensity = night ? l.userData.night : golden ? l.userData.golden : 0;
+      }
+      M.beacon.emissiveIntensity = night || golden ? 2.2 : 0.4;
+    }
+    // Aviation beacon double-blink from sim elapsed (no allocations).
+    const el = st?.elapsed || 0;
+    const blink = Math.sin(el * 2.4) > 0.55 || (el % 4) < 0.12;
+    M.beacon.emissiveIntensity = blink ? 3.2 : 0.12;
+  }
+
   return {
     object3D: group,
     update(_dt, st) {
-      applyPSD(st?.psdOpenFraction || 0);
+      const f = st?.psdOpenFraction || 0;
+      if (Math.abs(f - lastPsdFrac) > 0.0004) { lastPsdFrac = f; applyPSD(f); }
+      applyTimeOfDay(st);
     },
     setQuality,
     dispose() {
@@ -1272,7 +1767,7 @@ export function createStation(scene, state) {
         }
       });
       for (const t of textures) if (!seenTex.has(t)) t.dispose();
-      leafGlassGeo.dispose(); leafStileGeo.dispose(); unitBox.dispose();
+      leafGlassGeo.dispose(); leafStileGeo.dispose(); unitBox.dispose(); unitCyl.dispose();
     },
   };
 }

@@ -34,6 +34,26 @@ npm.cmd run dev
 
 Open `http://127.0.0.1:5173/`.
 
+The first load auto-detects a sensible quality tier (software rasterisers and
+low-core/low-memory devices start low, integrated GPUs start medium, stronger
+desktops start high). The HUD quality selector overrides it and remembers the
+choice. Resolution also scales down automatically if frame rate drops, then
+recovers when there is headroom.
+
+Useful review links:
+
+```text
+/?camera=cinematic&hud=1
+/?camera=platform&hud=0
+/?camera=cab&hud=0&time=night&weather=rain
+/?camera=drone&time=golden&hud=0
+/?quality=low&perf=1
+```
+
+`?quality=low|medium|high|auto` forces a tier; `?perf=1` shows FPS, draw calls,
+triangles, tier and render scale. `?distance=80..720`, `?time=day|golden|night`,
+`?weather=clear|rain`, and `?mode=demo|ato|manual` are also supported.
+
 Production build:
 
 ```powershell
@@ -61,6 +81,21 @@ npm.cmd test
 | Horn | `H` |
 | Photo mode | `F` |
 | Camera 1–5 | `1`–`5` |
+
+## Performance
+
+The showcase is built for weak hardware as well as strong desktops:
+
+- Repeated geometry (windows, doors, columns, fins, trees, catenary parts,
+  buildings, traffic) is instanced or merged where practical.
+- High / Medium / Low tiers reduce shadows, texture sizes, rain particles,
+  draw distance and small props **without removing any feature**.
+- The initial tier is auto-detected from CPU cores, device memory, mobile
+  status, save-data mode and the WebGL renderer. A software rasteriser starts
+  on Low; integrated graphics start on Medium.
+- Resolution scales down automatically under load and recovers when there is
+  headroom. The HUD is DOM, so it stays sharp at every render scale.
+- `?quality=low&perf=1` is the quickest low-end review state.
 
 ## Accuracy tiers
 

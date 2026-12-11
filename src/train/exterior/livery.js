@@ -125,27 +125,81 @@ function bandPath(ctx, X, Y, topFn, lo, hi, yOffTop = 0, yOffBot = 0) {
  * Door apertures are cleared so the flat interior plane shows through
  * when the sliding leaves open.
  */
+export const SIDE_SEAM_X = [-9.35, -7.35, -5.65, -4.3, -2.95, 0, 2.95, 4.3, 5.65, 7.35, 9.35];
+
 export function makeSideLiveryTexture({ cabEnd = "none" } = {}) {
-  const W = 2048;
-  const H = 210;
+  // Capped at 1024 px (low-end texture budget); close-range crispness
+  // comes from the geometry seams/rivets in index.js, not this decal.
+  const W = 1024;
+  const H = 128;
   const [canvas, ctx] = makeCanvas(W, H);
   const X = (x) => ((x + TRAIN.bodyLength / 2) / TRAIN.bodyLength) * W;
   const Y = (y) => ((3.15 - y) / 2.0) * H;
   const pxPerM = W / TRAIN.bodyLength;
+  let seed = 1234567;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
 
-  // Panel seams + horizontal bead line (subtle, over the stainless).
-  ctx.strokeStyle = "rgba(38,44,52,0.20)";
-  ctx.lineWidth = 2;
-  for (let x = -7.3125; x < 9.7; x += 2.4375) {
+  // Panel seams (dark line + 1 px highlight) at the same stations as the
+  // geometry seam strips, plus horizontal bead / sill / cantrail lines.
+  for (const x of SIDE_SEAM_X) {
+    ctx.strokeStyle = "rgba(32,38,46,0.42)";
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(X(x), Y(3.06));
-    ctx.lineTo(X(x), Y(1.24));
+    ctx.moveTo(X(x), Y(3.04));
+    ctx.lineTo(X(x), Y(1.22));
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.20)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(X(x) + 1.4, Y(3.04));
+    ctx.lineTo(X(x) + 1.4, Y(1.22));
     ctx.stroke();
   }
-  ctx.beginPath();
-  ctx.moveTo(X(-9.7), Y(1.30));
-  ctx.lineTo(X(9.7), Y(1.30));
-  ctx.stroke();
+  ctx.strokeStyle = "rgba(32,38,46,0.30)";
+  ctx.lineWidth = 1.4;
+  for (const y of [1.30, 2.28, 2.96]) {
+    ctx.beginPath();
+    ctx.moveTo(X(-9.7), Y(y));
+    ctx.lineTo(X(9.7), Y(y));
+    ctx.stroke();
+  }
+  // Rivet dots along seams and the top/bottom rails (skipping doors).
+  ctx.fillStyle = "rgba(30,36,44,0.55)";
+  const nearDoor = (x) => DOOR_OFFSETS.some((d) => Math.abs(x - d) < 0.78);
+  const dot = (x, y) => {
+    ctx.beginPath();
+    ctx.arc(X(x), Y(y), 1.15, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  for (const x of SIDE_SEAM_X) {
+    for (let y = 1.42; y < 2.95; y += 0.32) dot(x + 0.055, y);
+  }
+  for (let x = -9.55; x < 9.6; x += 0.32) {
+    if (nearDoor(x)) continue;
+    dot(x, 1.37);
+    dot(x, 2.90);
+  }
+  // Door pocket outlines: the sliding leaf parks over this panel bay.
+  ctx.strokeStyle = "rgba(32,38,46,0.38)";
+  ctx.lineWidth = 1.6;
+  for (const dx of DOOR_OFFSETS) {
+    ctx.strokeRect(X(dx - 0.76), Y(3.12), X(dx + 0.76) - X(dx - 0.76), Y(1.06) - Y(3.12));
+  }
+  // Weather streaks below the window band.
+  for (let i = 0; i < 90; i++) {
+    const x = -9.6 + rnd() * 19.2;
+    if (nearDoor(x)) continue;
+    const len = 0.25 + rnd() * 0.7;
+    ctx.strokeStyle = `rgba(40,42,40,${0.05 + rnd() * 0.09})`;
+    ctx.lineWidth = 1 + rnd() * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(X(x), Y(2.26));
+    ctx.lineTo(X(x) + (rnd() - 0.5) * 2, Y(2.26 - len));
+    ctx.stroke();
+  }
 
   // Main vermilion swoosh.
   const grad = ctx.createLinearGradient(0, Y(2.35), 0, Y(1.15));
@@ -216,6 +270,10 @@ export function makeSideLiveryTexture({ cabEnd = "none" } = {}) {
   ctx.fillRect(0, Y(1.45), W, Y(1.15) - Y(1.45));
 
   // Clear the passenger-door apertures (and the crew-door aperture).
+  // NOTE: fillStyle must be opaque here — the grime gradient above has
+  // alpha ~0 over the band, which would leave the band unerased across
+  // open doorways (destination-out erases by source alpha).
+  ctx.fillStyle = "#000000";
   ctx.globalCompositeOperation = "destination-out";
   for (const dx of DOOR_OFFSETS) {
     ctx.fillRect(X(dx - 0.66), Y(3.07), X(dx + 0.66) - X(dx - 0.66), Y(1.13) - Y(3.07));
@@ -232,8 +290,8 @@ export function makeSideLiveryTexture({ cabEnd = "none" } = {}) {
 
 /** Door-leaf artwork. bandCentreX is the car-local X of the door it belongs to. */
 export function makeDoorLeafTexture(bandCentreX) {
-  const W = 256;
-  const H = 748;
+  const W = 160;
+  const H = 512;
   const [canvas, ctx] = makeCanvas(W, H);
   const X = (lx) => ((lx + 0.325) / 0.65) * W;
   const Y = (y) => ((3.05 - y) / 1.9) * H;
@@ -284,8 +342,38 @@ export function makeDoorLeafTexture(bandCentreX) {
 
   // Rubber seals on both vertical edges.
   ctx.fillStyle = "rgba(24,28,33,0.85)";
-  ctx.fillRect(0, 0, 7, H);
-  ctx.fillRect(W - 7, 0, 7, H);
+  ctx.fillRect(0, 0, 5, H);
+  ctx.fillRect(W - 5, 0, 5, H);
+
+  // Panel edge lines inset from both seals, bead line at the sill rail
+  // height, rivet columns and a scuffed kick plate along the bottom.
+  ctx.strokeStyle = "rgba(32,38,46,0.45)";
+  ctx.lineWidth = 2;
+  for (const ex of [9, W - 9]) {
+    ctx.beginPath();
+    ctx.moveTo(ex, 0);
+    ctx.lineTo(ex, H);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(32,38,46,0.35)";
+  ctx.beginPath();
+  ctx.moveTo(0, Y(1.30));
+  ctx.lineTo(W, Y(1.30));
+  ctx.stroke();
+  ctx.fillStyle = "rgba(30,36,44,0.5)";
+  for (let py = 14; py < H - 30; py += 26) {
+    ctx.beginPath();
+    ctx.arc(5, py, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(W - 5, py, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const kick = ctx.createLinearGradient(0, Y(1.42), 0, H);
+  kick.addColorStop(0, "rgba(28,30,32,0)");
+  kick.addColorStop(1, "rgba(28,30,32,0.42)");
+  ctx.fillStyle = kick;
+  ctx.fillRect(0, Y(1.42), W, H - Y(1.42));
 
   // Small door instruction label on the band.
   const ly = Y(1.62);
@@ -301,8 +389,8 @@ export function makeDoorLeafTexture(bandCentreX) {
 
 /** Crew (cab side) door artwork for Tc cars. */
 export function makeCrewDoorTexture() {
-  const W = 300;
-  const H = 680;
+  const W = 176;
+  const H = 416;
   const [canvas, ctx] = makeCanvas(W, H);
   const X = (lx) => ((lx + 0.43) / 0.86) * W;
   const Y = (y) => ((3.10 - y) / 1.95) * H;
@@ -320,7 +408,7 @@ export function makeCrewDoorTexture() {
 
   // Sustina script between window and band.
   ctx.fillStyle = "#39414b";
-  ctx.font = "italic 700 34px Georgia, serif";
+  ctx.font = "italic 700 21px Georgia, serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("Sustina", X(0), Y(2.13));
@@ -354,8 +442,8 @@ export function makeCrewDoorTexture() {
  * back wall, floor, ceiling light, pole and hanging straps.
  */
 export function makeDoorwayTexture() {
-  const W = 384;
-  const H = 560;
+  const W = 256;
+  const H = 384;
   const [canvas, ctx] = makeCanvas(W, H);
 
   const bg = ctx.createLinearGradient(0, 0, 0, H);
@@ -448,8 +536,8 @@ export function makeDoorwayTexture() {
 }
 
 export function makeLedTexture(text = "MALOLOS") {
-  const W = 512;
-  const H = 96;
+  const W = 256;
+  const H = 48;
   const [canvas, ctx] = makeCanvas(W, H);
   ctx.fillStyle = "#0a0a0b";
   ctx.fillRect(0, 0, W, H);
@@ -460,7 +548,7 @@ export function makeLedTexture(text = "MALOLOS") {
   ctx.shadowColor = "rgba(255,179,34,0.85)";
   ctx.shadowBlur = 14;
   ctx.fillStyle = "#ffb322";
-  ctx.font = "700 56px 'Courier New', monospace";
+  ctx.font = "700 28px 'Courier New', monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, W / 2, H / 2 + 2);
@@ -478,8 +566,8 @@ export function makeLedTexture(text = "MALOLOS") {
 }
 
 export function makeNumberPlateTexture(text = "EM1001") {
-  const W = 512;
-  const H = 128;
+  const W = 256;
+  const H = 64;
   const [canvas, ctx] = makeCanvas(W, H);
   ctx.fillStyle = "#151a20";
   roundRect(ctx, 4, 4, W - 8, H - 8, 14);
@@ -489,7 +577,7 @@ export function makeNumberPlateTexture(text = "EM1001") {
   roundRect(ctx, 8, 8, W - 16, H - 16, 10);
   ctx.stroke();
   ctx.fillStyle = "#f2f4f6";
-  ctx.font = "700 62px Arial, sans-serif";
+  ctx.font = "700 32px Arial, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, W / 2, H / 2 + 2);
@@ -497,8 +585,8 @@ export function makeNumberPlateTexture(text = "EM1001") {
 }
 
 export function makeEagleTexture() {
-  const W = 512;
-  const H = 206;
+  const W = 256;
+  const H = 104;
   const [canvas, ctx] = makeCanvas(W, H);
   drawEagle(ctx, W / 2, H / 2, W * 0.92, H * 0.92, "#f8f3e8", css(COLORS.liveryDark));
   return toTexture(canvas);
@@ -562,6 +650,324 @@ export function makeWheelFaceTexture() {
     ctx.arc(S / 2 + Math.cos(a) * S * 0.075, S / 2 + Math.sin(a) * S * 0.075, S * 0.016, 0, Math.PI * 2);
     ctx.fill();
   }
+  return toTexture(canvas);
+}
+
+/**
+ * Side-window glass: dark tinted pane with a faint warm ceiling glow at
+ * the top and seat-headrest silhouettes along the bottom, so the cabin
+ * reads as occupied space behind the glass instead of a flat slab.
+ * UVs of the shared rounded-rect geometry span -0.5..0.5; the material
+ * offsets this texture by (0.5, 0.5) with repeat wrapping.
+ */
+export function makeWindowGlassTexture() {
+  const W = 256;
+  const H = 128;
+  const [canvas, ctx] = makeCanvas(W, H);
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#2a4156");
+  grad.addColorStop(0.45, "#16242f");
+  grad.addColorStop(1, "#0a1219");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  // Warm interior ceiling glow spilling across the top of the pane.
+  const glow = ctx.createLinearGradient(0, 0, 0, H * 0.34);
+  glow.addColorStop(0, "rgba(255,214,150,0.34)");
+  glow.addColorStop(1, "rgba(255,214,150,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H * 0.34);
+  // Bright far-side window shapes seen through the car.
+  ctx.fillStyle = "rgba(178,200,212,0.20)";
+  roundRect(ctx, W * 0.10, H * 0.30, W * 0.34, H * 0.26, 6);
+  ctx.fill();
+  roundRect(ctx, W * 0.56, H * 0.30, W * 0.34, H * 0.26, 6);
+  ctx.fill();
+  // Seat headrest silhouettes along the bottom.
+  ctx.fillStyle = "rgba(4,7,10,0.88)";
+  for (let i = 0; i < 4; i++) {
+    const x = W * (0.06 + i * 0.24);
+    roundRect(ctx, x, H * 0.66, W * 0.17, H * 0.34, 10);
+    ctx.fill();
+  }
+  ctx.fillStyle = "rgba(120,140,155,0.25)";
+  for (let i = 0; i < 4; i++) {
+    const x = W * (0.06 + i * 0.24);
+    ctx.fillRect(x + 3, H * 0.68, W * 0.17 - 6, 2);
+  }
+  // Diagonal sheen.
+  ctx.fillStyle = "rgba(255,255,255,0.055)";
+  ctx.beginPath();
+  ctx.moveTo(W * 0.18, 0);
+  ctx.lineTo(W * 0.42, 0);
+  ctx.lineTo(W * 0.14, H);
+  ctx.lineTo(0, H);
+  ctx.closePath();
+  ctx.fill();
+  return toTexture(canvas);
+}
+
+/** Cabin side wall (seen through doorways at an angle): pale upper wall,
+ * bright window band, grab rail, route strip and teal lower panel. */
+export function makeInteriorWallTexture() {
+  const W = 512;
+  const H = 256;
+  const [canvas, ctx] = makeCanvas(W, H);
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#d8d2c2");
+  bg.addColorStop(0.55, "#c7bfa9");
+  bg.addColorStop(1, "#8e8871");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // Window band: two bright panes with frames and a mullion.
+  for (const fx of [0.05, 0.52]) {
+    const x = W * fx;
+    const w = W * 0.42;
+    const y = H * 0.07;
+    const h = H * 0.34;
+    const wg = ctx.createLinearGradient(0, y, 0, y + h);
+    wg.addColorStop(0, "#cfe0e8");
+    wg.addColorStop(1, "#93aebb");
+    ctx.fillStyle = wg;
+    roundRect(ctx, x, y, w, h, 8);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(38,40,38,0.85)";
+    ctx.lineWidth = 5;
+    roundRect(ctx, x, y, w, h, 8);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(38,40,38,0.85)";
+    ctx.fillRect(x + w / 2 - 3, y + 4, 6, h - 8);
+  }
+  // Route-map strip under the windows.
+  ctx.fillStyle = "#ece7d8";
+  ctx.fillRect(W * 0.08, H * 0.50, W * 0.84, H * 0.07);
+  ctx.strokeStyle = css(COLORS.livery);
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(W * 0.12, H * 0.535);
+  ctx.lineTo(W * 0.88, H * 0.535);
+  ctx.stroke();
+  ctx.fillStyle = "#2b333c";
+  for (let i = 0; i < 7; i++) {
+    ctx.beginPath();
+    ctx.arc(W * (0.12 + i * 0.126), H * 0.535, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Horizontal grab rail with standoffs.
+  ctx.fillStyle = "#a8adb3";
+  ctx.fillRect(W * 0.06, H * 0.63, W * 0.88, 4);
+  ctx.fillStyle = "#6d747c";
+  for (const fx of [0.12, 0.5, 0.88]) ctx.fillRect(W * fx - 2, H * 0.60, 4, H * 0.05);
+  // Teal lower panel + panel seams.
+  const low = ctx.createLinearGradient(0, H * 0.70, 0, H);
+  low.addColorStop(0, "#647880");
+  low.addColorStop(1, "#46545c");
+  ctx.fillStyle = low;
+  ctx.fillRect(0, H * 0.70, W, H * 0.30);
+  ctx.strokeStyle = "rgba(30,32,30,0.35)";
+  ctx.lineWidth = 2;
+  for (let x = 0; x <= W; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, H * 0.70);
+  ctx.lineTo(W, H * 0.70);
+  ctx.stroke();
+  return toTexture(canvas);
+}
+
+/** Cabin ceiling: panel seams, warm twin light strips and diffuser rows. */
+export function makeInteriorCeilingTexture() {
+  const W = 512;
+  const H = 128;
+  const [canvas, ctx] = makeCanvas(W, H);
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#ddd9cf");
+  bg.addColorStop(0.5, "#cfccc0");
+  bg.addColorStop(1, "#ddd9cf");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(70,68,60,0.40)";
+  ctx.lineWidth = 2;
+  for (let x = 0; x <= W; x += 64) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  // Centre cable-duct shadow line.
+  ctx.fillStyle = "rgba(90,88,80,0.35)";
+  ctx.fillRect(0, H * 0.47, W, 3);
+  // Twin warm light strips along the car.
+  for (const fy of [0.22, 0.72]) {
+    ctx.save();
+    ctx.shadowColor = "rgba(255,226,160,0.9)";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = "#fff1cb";
+    ctx.fillRect(6, H * fy, W - 12, H * 0.09);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(120,112,92,0.7)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(6, H * fy, W - 12, H * 0.09);
+  }
+  // Diffuser dot rows between the strips.
+  ctx.fillStyle = "rgba(105,102,92,0.55)";
+  for (let x = 10; x < W; x += 16) {
+    for (const fy of [0.40, 0.60]) {
+      ctx.beginPath();
+      ctx.arc(x, H * fy, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  return toTexture(canvas);
+}
+
+/** Speckled vinyl cabin floor (tiled by repeat wrapping). */
+export function makeInteriorFloorTexture() {
+  const W = 256;
+  const H = 256;
+  const [canvas, ctx] = makeCanvas(W, H);
+  ctx.fillStyle = "#4c4f52";
+  ctx.fillRect(0, 0, W, H);
+  let seed = 987654;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  for (let i = 0; i < 2600; i++) {
+    const v = 58 + Math.floor(rnd() * 46);
+    ctx.fillStyle = `rgba(${v},${v + 3},${v + 6},${0.25 + rnd() * 0.5})`;
+    ctx.fillRect(rnd() * W, rnd() * H, 1.6, 1.6);
+  }
+  ctx.strokeStyle = "rgba(22,24,26,0.6)";
+  ctx.lineWidth = 2;
+  for (let p = 0; p <= W; p += 64) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, H);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(W, p);
+    ctx.stroke();
+  }
+  const tex = toTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(10, 2);
+  return tex;
+}
+
+/** Vestibule end wall with gangway door, glimpsed down the car. */
+export function makeInteriorEndTexture() {
+  const W = 256;
+  const H = 256;
+  const [canvas, ctx] = makeCanvas(W, H);
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#d3ccbd");
+  bg.addColorStop(1, "#9a937e");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  // Gangway door outline with porthole window.
+  ctx.fillStyle = "#3c4148";
+  roundRect(ctx, W * 0.36, H * 0.14, W * 0.28, H * 0.86, 10);
+  ctx.fill();
+  ctx.fillStyle = "#565e66";
+  roundRect(ctx, W * 0.395, H * 0.17, W * 0.21, H * 0.80, 8);
+  ctx.fill();
+  ctx.fillStyle = "#aebfc9";
+  ctx.beginPath();
+  ctx.ellipse(W * 0.5, H * 0.34, W * 0.055, H * 0.075, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#2b333c";
+  ctx.fillRect(W * 0.46, H * 0.58, W * 0.08, H * 0.03);
+  // Flanking cab-side windows and a small fleet plate.
+  ctx.fillStyle = "rgba(160,182,196,0.9)";
+  roundRect(ctx, W * 0.08, H * 0.22, W * 0.18, H * 0.24, 6);
+  ctx.fill();
+  roundRect(ctx, W * 0.74, H * 0.22, W * 0.18, H * 0.24, 6);
+  ctx.fill();
+  ctx.fillStyle = "#262c34";
+  ctx.fillRect(W * 0.415, H * 0.06, W * 0.17, H * 0.05);
+  ctx.strokeStyle = "rgba(40,42,40,0.4)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(W * 0.36, 0);
+  ctx.lineTo(W * 0.36, H);
+  ctx.moveTo(W * 0.64, 0);
+  ctx.lineTo(W * 0.64, H);
+  ctx.stroke();
+  return toTexture(canvas);
+}
+
+/** Yellow warning triangle label (doors keep-clear / caution). */
+export function makeWarningTexture() {
+  const W = 128;
+  const H = 128;
+  const [canvas, ctx] = makeCanvas(W, H);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#f2c230";
+  ctx.strokeStyle = "#14181d";
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(W * 0.5, H * 0.08);
+  ctx.lineTo(W * 0.88, H * 0.62);
+  ctx.lineTo(W * 0.12, H * 0.62);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#14181d";
+  ctx.fillRect(W * 0.475, H * 0.30, W * 0.05, H * 0.18);
+  ctx.beginPath();
+  ctx.arc(W * 0.5, H * 0.545, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#14181d";
+  ctx.fillRect(W * 0.16, H * 0.74, W * 0.68, 7);
+  ctx.fillRect(W * 0.24, H * 0.84, W * 0.52, 6);
+  return toTexture(canvas);
+}
+
+/** Small per-car fleet number, white on transparent. */
+export function makeCarNumberTexture(text) {
+  const W = 256;
+  const H = 64;
+  const [canvas, ctx] = makeCanvas(W, H);
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = "700 40px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "rgba(20,24,28,0.35)";
+  ctx.fillText(text, W / 2 + 1.5, H / 2 + 2.5);
+  ctx.fillStyle = "#f8f4ec";
+  ctx.fillText(text, W / 2, H / 2);
+  return toTexture(canvas);
+}
+
+/** Interior door-header sign strip above each doorway. */
+export function makeHeaderSignTexture() {
+  const W = 256;
+  const H = 48;
+  const [canvas, ctx] = makeCanvas(W, H);
+  ctx.fillStyle = "#22262c";
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(255,255,255,0.25)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(2, 2, W - 4, H - 4);
+  ctx.font = "600 19px Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#e8e4d8";
+  ctx.fillText("STAY CLEAR OF DOORS", W / 2, H / 2 + 1);
+  ctx.fillStyle = "#36d97c";
+  ctx.beginPath();
+  ctx.arc(18, H / 2, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#e05252";
+  ctx.beginPath();
+  ctx.arc(W - 18, H / 2, 6, 0, Math.PI * 2);
+  ctx.fill();
   return toTexture(canvas);
 }
 

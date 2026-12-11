@@ -30,6 +30,13 @@ Open `http://127.0.0.1:5173/`.
 - [ ] Pause, reset, photo mode, and help modal work.
 - [ ] Day / golden / night and clear / rain update visibly.
 - [ ] High / medium / low quality do not break the scene.
+- [ ] `?quality=low` still keeps the train, station, PSDs, camera modes and all
+      driving functions usable.
+- [ ] `?perf=1` overlay appears and reports FPS, draw calls, triangles, tier and scale.
+- [ ] Auto quality chooses low/medium/high sensibly and the HUD override sticks
+      after reload.
+- [ ] Adaptive resolution reduces and recovers without resizing glitches or
+      blurring the HUD text (the HUD is DOM, not canvas).
 
 ## Golden screenshots
 
@@ -50,6 +57,7 @@ Suggested URLs:
 /?camera=cab&time=day&hud=0
 /?camera=drone&time=golden&hud=0
 /?camera=cinematic&time=night&weather=rain&hud=0
+/?quality=low&perf=1&camera=cinematic&hud=1
 ```
 
 ## Visual accuracy checks
@@ -71,9 +79,13 @@ Suggested URLs:
 
 - [ ] 60 fps target on desktop at high quality.
 - [ ] 30 fps minimum at low quality on integrated graphics.
-- [ ] Draw calls under ~500.
-- [ ] Visible triangles under ~1.5M.
+- [ ] High: under ~500 draw calls and ~1.5M visible triangles.
+- [ ] Low: under ~350 draw calls and ~700k visible triangles.
+- [ ] `?quality=low` keeps all cameras, doors/PSDs, driving modes and audio.
+- [ ] Adaptive resolution changes the canvas only; the HUD stays crisp.
 - [ ] No per-frame material/texture allocation in hot paths.
+- [ ] No frame-rate-dependent camera transitions (they should finish in real time
+      even when the renderer is slow).
 - [ ] Initial load under ~8 s on a normal connection.
 
 ## Known limitations to keep visible

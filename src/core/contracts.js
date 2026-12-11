@@ -87,7 +87,7 @@ export function createInitialState(overrides = {}) {
     elapsed: 0,
     delta: 0,
     routeLength: ROUTE_LENGTH_M,
-    distance: 80,
+    distance: PLATFORM_CENTRE_M,
     stationDistance: PLATFORM_CENTRE_M,
     speed: 0,
     speedLimitKmh: 120,
@@ -114,7 +114,7 @@ export function createInitialState(overrides = {}) {
     headlights: true,
     horn: false,
     signal: "green",
-    message: "EM1001 ready at Malanday",
+    message: "EM1001 at Balagtas · doors opening",
     eventLog: [],
     ...overrides
   };

@@ -1,15 +1,22 @@
 import * as THREE from "three";
 import { COLORS, TRAIN } from "../../core/config.js";
 import {
+  makeCarNumberTexture,
   makeCrewDoorTexture,
   makeDoorLeafTexture,
-  makeDoorwayTexture,
   makeEagleTexture,
+  makeHeaderSignTexture,
+  makeInteriorCeilingTexture,
+  makeInteriorEndTexture,
+  makeInteriorFloorTexture,
+  makeInteriorWallTexture,
   makeLedTexture,
   makeNumberPlateTexture,
   makeSideLiveryTexture,
   makeSustinaTexture,
-  makeWheelFaceTexture
+  makeWarningTexture,
+  makeWheelFaceTexture,
+  makeWindowGlassTexture
 } from "./livery.js";
 
 /**
@@ -31,7 +38,7 @@ function mulberry(seed) {
 }
 
 function makeBrushedTexture() {
-  const S = 512;
+  const S = 256;
   const canvas = document.createElement("canvas");
   canvas.width = S;
   canvas.height = S;
@@ -52,20 +59,29 @@ function makeBrushedTexture() {
     ctx.lineTo(x + len, y);
     ctx.stroke();
   }
-  // Faint vertical panel joints every 1/4 of the tile.
+  // Faint vertical panel joints every 1/4 of the tile, with rivet dots
+  // along them (read as roughness/bump variation, not flat colour).
   ctx.fillStyle = "rgba(60,60,60,0.35)";
   for (const fx of [0, 0.25, 0.5, 0.75]) ctx.fillRect(fx * S, 0, 2, S);
+  ctx.fillStyle = "rgba(52,52,52,0.55)";
+  for (const fx of [0, 0.25, 0.5, 0.75]) {
+    for (let y = 6; y < S; y += 24) {
+      ctx.beginPath();
+      ctx.arc(fx * S + 7, y, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(5, 2);
+  tex.repeat.set(6, 3);
   tex.anisotropy = 8;
   return tex;
 }
 
 function makeSkirtTexture() {
-  const W = 1024;
-  const H = 128;
+  const W = 512;
+  const H = 64;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -80,10 +96,10 @@ function makeSkirtTexture() {
   // Vent slots.
   ctx.fillStyle = "#22272d";
   for (let i = 0; i < 8; i++) {
-    const x = 40 + i * 122;
+    const x = 20 + i * 62;
     for (let r = 0; r < 2; r++) {
       ctx.beginPath();
-      ctx.roundRect(x, 26 + r * 34, 86, 10, 5);
+      ctx.roundRect(x, 12 + r * 18, 44, 6, 3);
       ctx.fill();
     }
   }
@@ -103,8 +119,8 @@ function makeSkirtTexture() {
  * RoomEnvironment before creating the train, which takes precedence.
  */
 export function makeFallbackEnvironmentTexture() {
-  const W = 1024;
-  const H = 512;
+  const W = 512;
+  const H = 256;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -147,14 +163,17 @@ function std(opts) {
 export function createExteriorMaterials() {
   const brushed = makeBrushedTexture();
 
+  // Toned down from the original blown-out values: higher base
+  // roughness (the map multiplies it) and lower env intensity keep the
+  // stainless readable in daylight without clipping to white.
   const stainless = std({
     color: COLORS.stainless,
-    metalness: 0.88,
-    roughness: 0.62,
+    metalness: 0.9,
+    roughness: 0.82,
     roughnessMap: brushed,
     bumpMap: brushed,
-    bumpScale: 0.08,
-    envMapIntensity: 1.15
+    bumpScale: 0.035,
+    envMapIntensity: 0.75
   });
 
   const stainlessDark = std({
@@ -176,6 +195,20 @@ export function createExteriorMaterials() {
     metalness: 0.92,
     roughness: 0.09,
     envMapIntensity: 1.5
+  });
+
+  // Side windows: same dark tint, but the map paints a faint cabin
+  // (ceiling glow, far windows, seat silhouettes) behind the pane.
+  // The rounded-rect geometry UVs span -0.5..0.5, hence repeat+offset.
+  const sideGlassTex = makeWindowGlassTexture();
+  sideGlassTex.wrapS = THREE.RepeatWrapping;
+  sideGlassTex.wrapT = THREE.RepeatWrapping;
+  sideGlassTex.offset.set(0.5, 0.5);
+  const sideGlass = std({
+    map: sideGlassTex,
+    metalness: 0.85,
+    roughness: 0.16,
+    envMapIntensity: 1.1
   });
 
   const rubberSeal = std({ color: 0x15181c, metalness: 0.05, roughness: 0.92 });
@@ -214,33 +247,111 @@ export function createExteriorMaterials() {
   // get their own artwork so the swoosh aligns with the carside when closed.
   const doorLeafInner = std({
     map: makeDoorLeafTexture(-2.15),
-    metalness: 0.55,
-    roughness: 0.38,
-    envMapIntensity: 0.9
+    metalness: 0.35,
+    roughness: 0.42,
+    envMapIntensity: 0.65
   });
   const doorLeafOuter = std({
     map: makeDoorLeafTexture(-6.45),
-    metalness: 0.55,
-    roughness: 0.38,
-    envMapIntensity: 0.9
+    metalness: 0.35,
+    roughness: 0.42,
+    envMapIntensity: 0.65
   });
   const crewDoor = std({
     map: makeCrewDoorTexture(),
-    metalness: 0.55,
-    roughness: 0.4,
-    envMapIntensity: 0.9
+    metalness: 0.35,
+    roughness: 0.44,
+    envMapIntensity: 0.65
   });
 
-  const doorway = std({
-    map: makeDoorwayTexture(),
-    metalness: 0.05,
-    roughness: 0.85,
-    emissive: 0xffffff,
-    emissiveMap: null,
-    envMapIntensity: 0.25
+  // --- Cabin interior (seen through the real door apertures) ---
+  // Emissive maps carry the warm lighting (animated in index.js with
+  // the door fraction / time of day) instead of extra point lights,
+  // which keeps the low-end fragment cost down.
+  const interiorWallTex = makeInteriorWallTexture();
+  const interiorWall = std({
+    map: interiorWallTex,
+    emissive: 0xffdfae,
+    emissiveMap: interiorWallTex,
+    emissiveIntensity: 0.22,
+    metalness: 0.02,
+    roughness: 0.88,
+    envMapIntensity: 0.3
   });
-  doorway.emissiveMap = doorway.map;
-  doorway.emissiveIntensity = 0.38;
+  const interiorCeilingTex = makeInteriorCeilingTexture();
+  const interiorCeiling = std({
+    map: interiorCeilingTex,
+    emissive: 0xffe9c4,
+    emissiveMap: interiorCeilingTex,
+    emissiveIntensity: 0.55,
+    metalness: 0.02,
+    roughness: 0.9,
+    envMapIntensity: 0.3
+  });
+  const interiorFloorTex = makeInteriorFloorTexture();
+  const interiorFloor = std({
+    map: interiorFloorTex,
+    emissive: 0xffe2bb,
+    emissiveMap: interiorFloorTex,
+    emissiveIntensity: 0.10,
+    metalness: 0.05,
+    roughness: 0.9,
+    envMapIntensity: 0.3
+  });
+  const interiorEndTex = makeInteriorEndTexture();
+  const interiorEnd = std({
+    map: interiorEndTex,
+    emissive: 0xffdfae,
+    emissiveMap: interiorEndTex,
+    emissiveIntensity: 0.18,
+    metalness: 0.02,
+    roughness: 0.88,
+    envMapIntensity: 0.3
+  });
+  const seatMat = std({ color: 0x2f4b66, metalness: 0.02, roughness: 0.95, envMapIntensity: 0.35 });
+  const seatBackMat = std({ color: 0x3b5c7d, metalness: 0.02, roughness: 0.95, envMapIntensity: 0.35 });
+  const poleMat = std({ color: 0xc8ccd2, metalness: 0.9, roughness: 0.32, envMapIntensity: 0.9 });
+  const strapMat = std({ color: 0x22405e, metalness: 0.05, roughness: 0.8 });
+  const lightStripMat = std({
+    color: 0xfff6dd,
+    emissive: 0xffdf9e,
+    emissiveIntensity: 1.6,
+    metalness: 0.05,
+    roughness: 0.4
+  });
+  const seamMat = std({ color: 0x394049, metalness: 0.6, roughness: 0.55, envMapIntensity: 0.6 });
+  const headerSign = std({ map: makeHeaderSignTexture(), metalness: 0.2, roughness: 0.6 });
+  const doorIndicator = std({
+    color: 0x0d2b18,
+    emissive: 0x2aff7a,
+    emissiveIntensity: 0.25,
+    metalness: 0.1,
+    roughness: 0.4
+  });
+  const thresholdEdgeMat = std({ color: 0xd8a41e, metalness: 0.15, roughness: 0.7 });
+  const warningDecal = std({
+    map: makeWarningTexture(),
+    transparent: true,
+    depthWrite: false,
+    metalness: 0.1,
+    roughness: 0.6,
+    polygonOffset: true,
+    polygonOffsetFactor: -3
+  });
+  const carNumberMats = [];
+  for (let i = 0; i < 8; i++) {
+    carNumberMats.push(
+      std({
+        map: makeCarNumberTexture(`EM1001-${i + 1}`),
+        transparent: true,
+        depthWrite: false,
+        metalness: 0.1,
+        roughness: 0.55,
+        polygonOffset: true,
+        polygonOffsetFactor: -3
+      })
+    );
+  }
 
   const wheelFace = std({
     map: makeWheelFaceTexture(),
@@ -254,9 +365,9 @@ export function createExteriorMaterials() {
       map: tex,
       transparent: true,
       depthWrite: false,
-      metalness: 0.3,
-      roughness: 0.42,
-      envMapIntensity: 0.75,
+      metalness: 0.15,
+      roughness: 0.4,
+      envMapIntensity: 0.55,
       polygonOffset: true,
       polygonOffsetFactor: -2
     });
@@ -313,6 +424,15 @@ export function createExteriorMaterials() {
       roughness: 0.45,
       polygonOffset: true,
       polygonOffsetFactor: -2
+    }),
+    warning: std({
+      map: makeWarningTexture(),
+      transparent: true,
+      depthWrite: false,
+      metalness: 0.1,
+      roughness: 0.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -3
     })
   };
 
@@ -321,6 +441,22 @@ export function createExteriorMaterials() {
     stainlessDark,
     roof,
     glass,
+    sideGlass,
+    seamMat,
+    poleMat,
+    seatMat,
+    seatBackMat,
+    strapMat,
+    lightStripMat,
+    interiorWall,
+    interiorCeiling,
+    interiorFloor,
+    interiorEnd,
+    headerSign,
+    doorIndicator,
+    thresholdEdgeMat,
+    warningDecal,
+    carNumberMats,
     rubberSeal,
     blackRubber,
     underDark,
@@ -338,7 +474,6 @@ export function createExteriorMaterials() {
     doorLeafInner,
     doorLeafOuter,
     crewDoor,
-    doorway,
     wheelFace,
     sideDecals,
     headlight,

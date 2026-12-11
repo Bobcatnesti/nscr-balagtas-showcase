@@ -34,16 +34,26 @@ export function addBogies(collectors, carCentreX) {
       push(collectors.dampers, cx + 1.05, 0.62, s * 0.92, { rz: -0.5 });
     }
 
+    // Sand boxes ahead of the leading axle on each side.
+    for (const s of [-1, 1]) {
+      push(collectors.sandBoxes, cx - 1.62, 0.80, s * 0.72);
+      push(collectors.sandBoxes, cx + 1.62, 0.80, s * 0.72);
+    }
+
     for (const axleX of AXLE_OFFSETS) {
       const ax = cx + axleX;
-      // One brake disc per axle, inboard.
+      // One brake disc per axle, inboard, with its caliper astride the top.
       push(collectors.brakeDiscs, ax, WHEEL_R, 0);
+      push(collectors.calipers, ax, 0.68, 0);
       for (const s of [-1, 1]) {
         push(collectors.wheels, ax, WHEEL_R, s * 0.74);
         // Spinning outer face (rotation applied in index.js update).
         push(collectors.wheelFaces, ax, WHEEL_R, s * 0.815, { side: s });
         push(collectors.hubs, ax, WHEEL_R, s * 0.80);
         push(collectors.axleBoxes, ax, WHEEL_R, s * 1.04);
+        // Traction motor inboard, gearbox between motor and wheel.
+        push(collectors.motors, ax, WHEEL_R, s * 0.42);
+        push(collectors.gearboxes, ax, WHEEL_R, s * 0.62);
       }
     }
   }

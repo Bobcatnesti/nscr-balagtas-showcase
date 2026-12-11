@@ -32,14 +32,20 @@ export function roundedRectGeometry(w, h, r, segments = 6) {
  * a flat roof panel and an inward-tapered lower skirt.
  * 14 profile points -> ~56 triangles per car.
  */
+const DOOR_CENTRES_X = [-6.45, -2.15, 2.15, 6.45];
+
 export function createBodyGeometry() {
   const halfL = TRAIN.bodyLength / 2;
   // [z, y] profile, clockwise starting at the lower -Z skirt corner.
+  // Extra profile points at y=1.15 (door sill) and y=3.05 (door head) on
+  // both sides let the swept shell carry real door apertures: the side
+  // quads between them are skipped where a door opening belongs, and
+  // index.js frames the zero-thickness edge with jamb/header geometry.
   const profile = [
-    [-1.12, 0.60], [-1.335, 0.82], [-1.475, 1.20], [-1.475, 3.02],
-    [-1.43, 3.32], [-1.20, 3.56], [-0.72, 3.655],
+    [-1.12, 0.60], [-1.335, 0.82], [-1.4565, 1.15], [-1.475, 1.20], [-1.475, 3.02],
+    [-1.4705, 3.05], [-1.43, 3.32], [-1.20, 3.56], [-0.72, 3.655],
     [0.72, 3.655], [1.20, 3.56], [1.43, 3.32],
-    [1.475, 3.02], [1.475, 1.20], [1.335, 0.82], [1.12, 0.60]
+    [1.4705, 3.05], [1.475, 3.02], [1.475, 1.20], [1.4565, 1.15], [1.335, 0.82], [1.12, 0.60]
   ];
   const n = profile.length;
 
@@ -56,8 +62,15 @@ export function createBodyGeometry() {
   const uvs = [];
   const indices = [];
 
-  const sideRows = [];
-  for (const x of [-halfL, halfL]) {
+  // Length stations at every door edge so aperture quads align exactly
+  // with the 1.3 m doorways (centres unchanged — PSD alignment depends
+  // on them). Door y-range is 1.15 (floor) .. 3.05 (1.9 m leaf top).
+  const xStations = [-halfL, halfL];
+  for (const c of DOOR_CENTRES_X) xStations.push(c - 0.65, c + 0.65);
+  xStations.sort((a, b) => a - b);
+
+  const rows = [];
+  for (const x of xStations) {
     const row = [];
     for (let i = 0; i <= n; i++) {
       const [z, y] = profile[i % n];
@@ -65,15 +78,27 @@ export function createBodyGeometry() {
       positions.push(x, y, z);
       uvs.push((x + halfL) / TRAIN.bodyLength, cum[i] / perimeter);
     }
-    sideRows.push(row);
+    rows.push(row);
   }
-  const [left, right] = sideRows;
-  for (let i = 0; i < n; i++) {
-    const a = left[i];
-    const b = right[i];
-    const c = left[i + 1];
-    const d = right[i + 1];
-    indices.push(a, c, b, b, c, d);
+  const isDoorSegment = (a, b) => {
+    if (Math.abs(a[0]) < 1.4 || Math.abs(b[0]) < 1.4) return false;
+    if (Math.sign(a[0]) !== Math.sign(b[0])) return false;
+    const midY = (a[1] + b[1]) / 2;
+    return midY > 1.14 && midY < 3.06;
+  };
+  for (let xi = 0; xi < xStations.length - 1; xi++) {
+    const xMid = (xStations[xi] + xStations[xi + 1]) / 2;
+    const inDoorX = DOOR_CENTRES_X.some((c) => Math.abs(xMid - c) < 0.65);
+    const left = rows[xi];
+    const right = rows[xi + 1];
+    for (let i = 0; i < n; i++) {
+      if (inDoorX && isDoorSegment(profile[i], profile[(i + 1) % n])) continue;
+      const a = left[i];
+      const b = right[i];
+      const c = left[i + 1];
+      const d = right[i + 1];
+      indices.push(a, c, b, b, c, d);
+    }
   }
 
   // Flat end caps (separate vertices so normals stay axial).
@@ -120,7 +145,10 @@ export function createSharedGeometries() {
   // Unit rounded-rect, scaled per instance for every window pane / seal.
   geos.windowUnit = roundedRectGeometry(1, 1, 0.16, 5);
 
-  geos.doorLeaf = new THREE.BoxGeometry(0.65, TRAIN.doorHeight, 0.055);
+  // 0.66 m leaves: closed, each overlaps its jamb by 10 mm so the pair
+  // meets the body with no gap or black slit at the aperture edges.
+  geos.doorLeaf = new THREE.BoxGeometry(0.66, TRAIN.doorHeight, 0.055);
+  geos.doorSeal = new THREE.BoxGeometry(0.024, 1.84, 0.06);
   geos.crewDoor = new THREE.BoxGeometry(0.86, 1.95, 0.06);
 
   // Wheels / bogies. Cylinder axis rotated to Z (the axle direction).
@@ -133,6 +161,10 @@ export function createSharedGeometries() {
   geos.axleBox = new THREE.BoxGeometry(0.34, 0.30, 0.14);
   geos.spring = cylinder(0.19, 0.22, 0.30, 14);
   geos.damper = cylinder(0.045, 0.045, 0.72, 10);
+  geos.motor = cylinder(0.20, 0.20, 0.36, 14).rotateX(Math.PI / 2);
+  geos.gearbox = new THREE.BoxGeometry(0.30, 0.34, 0.22);
+  geos.caliper = new THREE.BoxGeometry(0.22, 0.18, 0.17);
+  geos.sandBox = new THREE.BoxGeometry(0.36, 0.24, 0.26);
 
   // Underfloor.
   geos.transformerBox = new THREE.BoxGeometry(3.2, 0.60, 1.65);
@@ -140,6 +172,8 @@ export function createSharedGeometries() {
   geos.equipmentBoxC = new THREE.BoxGeometry(1.5, 0.42, 1.25);
   geos.coolingFin = new THREE.BoxGeometry(0.07, 0.48, 0.08);
   geos.reservoir = cylinder(0.20, 0.20, 1.7, 16).rotateZ(Math.PI / 2);
+  geos.tankBand = new THREE.TorusGeometry(0.215, 0.018, 6, 18).rotateY(Math.PI / 2);
+  geos.conduit = cylinder(0.03, 0.03, 1, 8).rotateZ(Math.PI / 2);
 
   // Roof.
   geos.acPod = new THREE.BoxGeometry(3.0, 0.30, 1.85);
@@ -150,6 +184,19 @@ export function createSharedGeometries() {
   geos.antennaFin = new THREE.BoxGeometry(0.55, 0.24, 0.09);
   geos.antennaDome = new THREE.SphereGeometry(0.16, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   geos.antennaFin.scale(1, 1, 1);
+  geos.acVent = new THREE.BoxGeometry(2.5, 0.13, 0.03);
+
+  // Body-side detail: rivets / seam strips reuse unitBox + this disc.
+  geos.rivet = new THREE.CircleGeometry(0.012, 8);
+
+  // Interior (instanced): poles, straps, seats. Seat geometry is a
+  // 2-place bench (1.0 m across Z); poles/conduit scale along their axis.
+  geos.pole = cylinder(0.021, 0.021, 1, 10);
+  geos.strap = new THREE.TorusGeometry(0.075, 0.014, 6, 14);
+  geos.seatCushion = new THREE.BoxGeometry(0.48, 0.10, 1.0);
+  geos.seatBack = new THREE.BoxGeometry(0.10, 0.62, 1.0);
+  geos.seatHeadrest = new THREE.BoxGeometry(0.09, 0.18, 0.46);
+  geos.seatPedestal = new THREE.BoxGeometry(0.30, 0.40, 0.18);
 
   // Inter-car gangway / coupler.
   geos.gangway = new THREE.BoxGeometry(0.55, 2.2, 1.65);
@@ -195,6 +242,9 @@ export function createSharedGeometries() {
   geos.numberPlane = new THREE.PlaneGeometry(0.78, 0.20).rotateY(Math.PI / 2);
   geos.sustinaPlane = new THREE.PlaneGeometry(0.70, 0.26).rotateY(Math.PI / 2);
 
+  geos.pantoSpring = cylinder(0.035, 0.035, 0.22, 8);
+  geos.lampReflector = cylinder(0.085, 0.105, 0.03, 16).rotateZ(Math.PI / 2);
+  geos.screw = cylinder(0.016, 0.016, 0.012, 8).rotateZ(Math.PI / 2);
   geos.lampMain = cylinder(0.105, 0.105, 0.05, 20).rotateZ(Math.PI / 2);
   geos.lampSmall = cylinder(0.062, 0.062, 0.05, 16).rotateZ(Math.PI / 2);
   geos.lampRim = new THREE.TorusGeometry(0.115, 0.018, 8, 24).rotateY(Math.PI / 2);
