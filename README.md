@@ -137,6 +137,13 @@ docs/                 brief, references, accuracy notes
 - [Balagtas station PTFE roof and facilities](https://manilastandard.net/business/314473367/north-south-commuter-railways-balagtas-station-nears-completion.html)
 - [DOTr / PCO NSCR timeline](https://pco.gov.ph/news_releases/edc-approves-new-timeline-for-north-south-commuter-railway-project/)
 
+## Continuing on another PC
+
+Clone, `npm.cmd install`, `npm.cmd run dev` — see
+[`docs/HANDOFF.md`](docs/HANDOFF.md) for the checkpoint status, what is
+done, and the remaining QA/README tasks. Captures from the current build
+are in [`docs/screenshots/`](docs/screenshots/).
+
 ## Licence and credits
 
 Code in this repository is original project code. No ripped models, textures,
